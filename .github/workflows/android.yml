@@ -1,0 +1,93 @@
+name: Android build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a signed prerelease APK (requires signing secrets and prior device testing)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Read pinned release and get official source
+        id: version
+        shell: bash
+        run: |
+          core=$(python3 -c 'import xml.etree.ElementTree as E; print(E.parse("Directory.Build.props").findtext(".//CoreVersion"))')
+          port=$(python3 -c 'import xml.etree.ElementTree as E; print(E.parse("Directory.Build.props").findtext(".//PortVersion"))')
+          [[ "$core" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$port" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git clone --depth 1 --branch "$core" https://github.com/kwsch/PKHeX.git upstream
+          echo "core=$core" >> "$GITHUB_OUTPUT"
+          echo "port=$port" >> "$GITHUB_OUTPUT"
+          git -C upstream rev-parse HEAD
+      - run: dotnet workload install android
+      - name: Install required Android SDK
+        run: dotnet build src/PKHeX.Android -t:InstallAndroidDependencies -f net10.0-android -p:AndroidSdkDirectory="$ANDROID_HOME" -p:AcceptAndroidSDKLicenses=true -p:UseUpstreamSource=true
+      - name: Smoke tests against official source
+        run: dotnet run --project tests/Smoke -c Release -p:UseUpstreamSource=true
+      - name: Build APK for testing
+        run: dotnet publish src/PKHeX.Android -c Release -p:UseUpstreamSource=true -p:UpdateRepository="$GITHUB_REPOSITORY" -p:ApplicationVersion="$GITHUB_RUN_NUMBER" -o "$RUNNER_TEMP/apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PKHeX-Touch-test-apk
+          path: ${{ runner.temp }}/apk/*-Signed.apk
+          if-no-files-found: error
+      - name: Build release-signed APK
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_B64" && test -n "$KEY_ALIAS" && test -n "$STORE_PASSWORD" && test -n "$KEY_PASSWORD"
+          umask 077
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          printf '%s' "$STORE_PASSWORD" > "$RUNNER_TEMP/store.pass"
+          printf '%s' "$KEY_PASSWORD" > "$RUNNER_TEMP/key.pass"
+          trap 'rm -f "$RUNNER_TEMP/release.keystore" "$RUNNER_TEMP/store.pass" "$RUNNER_TEMP/key.pass"' EXIT
+          dotnet publish src/PKHeX.Android -c Release -p:UseUpstreamSource=true -p:UpdateRepository="$GITHUB_REPOSITORY" -p:ApplicationVersion="$GITHUB_RUN_NUMBER" -p:AndroidKeyStore=true -p:AndroidSigningKeyStore="$RUNNER_TEMP/release.keystore" -p:AndroidSigningKeyAlias="$KEY_ALIAS" -p:AndroidSigningStorePass="file:$RUNNER_TEMP/store.pass" -p:AndroidSigningKeyPass="file:$RUNNER_TEMP/key.pass" -o "$RUNNER_TEMP/release"
+          mkdir -p "$RUNNER_TEMP/distribution"
+          cp "$RUNNER_TEMP"/release/*-Signed.apk "$RUNNER_TEMP/distribution/PKHeX-Touch-arm64.apk"
+          cd "$RUNNER_TEMP/distribution"
+          sha256sum PKHeX-Touch-arm64.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+        with:
+          name: signed-release
+          path: ${{ runner.temp }}/distribution
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-release
+          path: distribution
+      - name: Publish draft for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          core=$(python3 -c 'import xml.etree.ElementTree as E; print(E.parse("Directory.Build.props").findtext(".//CoreVersion"))')
+          port=$(python3 -c 'import xml.etree.ElementTree as E; print(E.parse("Directory.Build.props").findtext(".//PortVersion"))')
+          tag="v$port-core$core-b$GITHUB_RUN_NUMBER"
+          gh release create "$tag" distribution/* --draft --target "$GITHUB_SHA" --title "PKHeX Touch $port / Core $core" --notes "Unofficial Android port. Official corresponding Core source: https://github.com/kwsch/PKHeX/tree/$core . Review on-device tests before publishing."
