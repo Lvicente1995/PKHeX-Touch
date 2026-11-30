@@ -7,6 +7,7 @@ using PKHeX.Touch;
 namespace PKHeX.Android;
 
 [Activity(Label = "PKHeX Touch", MainLauncher = true, Exported = true,
+    Theme = "@style/Theme.AppCompat.Light.NoActionBar",
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode)]
 public sealed class MainActivity : AvaloniaMainActivity { }
 
