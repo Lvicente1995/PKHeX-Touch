@@ -23,6 +23,30 @@ public static partial class UpdateService
         var message = newer ? $"Official Core {latest} is available (installed {CoreRelease})." : $"Official Core {CoreRelease} is current.";
         string repo = Meta("UpdateRepository");
         if (!RepositoryPattern().IsMatch(repo)) return new(message + " Android release channel not configured.", official, null);
+        // A public repository without a stable release returns 404. Keep the
+        // upstream result and official release link available in this case.
+        try
+        {
+            return await CheckAndroidAsync(repo, message, official);
+        }
+        catch (HttpRequestException e)
+        {
+            if (e.StatusCode == System.Net.HttpStatusCode.NotFound)
+                return new(message + " No stable Android release is published yet.", official, null);
+            return new(message + " Android release check failed: " + e.Message, official, null);
+        }
+        catch (OperationCanceledException)
+        {
+            return new(message + " Android release check timed out.", official, null);
+        }
+        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or KeyNotFoundException)
+        {
+            return new(message + " Android release metadata could not be read.", official, null);
+        }
+    }
+
+    static async Task<UpdateResult> CheckAndroidAsync(string repo, string message, Uri official)
+    {
         using var release = JsonDocument.Parse(await Client.GetStringAsync($"https://api.github.com/repos/{repo}/releases/latest"));
         var tag = release.RootElement.GetProperty("tag_name").GetString()!;
         // Release format: v0.1.0-core26.10.18-b1234 (b = Android versionCode).
