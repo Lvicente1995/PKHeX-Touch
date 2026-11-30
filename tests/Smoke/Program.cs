@@ -61,3 +61,22 @@ foreach (var (format, species) in new (int, ushort)[] { (3, 255), (8, 810), (9, 
     if (evSession.Changed || !exported.SequenceEqual(evSession.Export())) throw new Exception("Repeated export lost edits.");
 }
 Console.WriteLine("EV limits, explicit override, rejected-apply integrity and repeat export passed.");
+
+// Database integration regression against the same pinned Core used on Android.
+var emerald = BlankSaveFile.Get(GameVersion.E, "Test");
+var rayquaza = DatabaseService.FindEncounters(emerald, GameVersion.E, 384);
+var skyPillar = rayquaza.FirstOrDefault(e => !e.IsEgg && e.LevelMin == 70 && e.LevelMax == 70);
+if (skyPillar == null) throw new Exception("Emerald Rayquaza encounter missing.");
+var generated = DatabaseService.Generate(skyPillar, emerald, false, -1);
+if (generated is not PK3 || generated.Species != 384 || !generated.Valid)
+    throw new Exception("Database encounter generation failed.");
+var report = DatabaseService.Report(generated, emerald);
+if (string.IsNullOrWhiteSpace(report)) throw new Exception("Missing legality report.");
+var databaseDraft = new EditorSession(); databaseDraft.AdoptDatabaseDraft(generated);
+var databaseRoundTrip = EntityFormat.GetFromBytes(databaseDraft.ExportEntity(), EntityContext.Gen3);
+if (databaseRoundTrip is not PK3 || databaseRoundTrip.Species != 384 || !databaseRoundTrip.Valid)
+    throw new Exception("Database draft round trip failed.");
+var gifts = DatabaseService.FindGifts(25);
+if (gifts.Length == 0 || gifts.Any(g => g.Species != 25 || !g.IsEntity || g.IsItem))
+    throw new Exception("Pikachu gift search failed.");
+Console.WriteLine("Database encounter, gift search, legality report and draft round trip passed.");

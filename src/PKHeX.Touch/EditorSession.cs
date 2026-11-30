@@ -128,6 +128,25 @@ public sealed class EditorSession
         else { Reset(); Entity = pk; IsDraft = true; Changed = HasAppliedChanges = true; FileName = $"draft.{pk.Extension}"; }
     }
 
+    // Database generation is staged in a draft; no box is written until InsertDraft.
+    public void AdoptDatabaseDraft(PKM pk)
+    {
+        if (IsDraft && Save != null || Save == null && Changed)
+            throw new InvalidOperationException("Finish the existing draft or export standalone changes first.");
+        var copy = pk.Clone();
+        copy.RefreshChecksum();
+        if (!copy.Valid || copy.Species == 0 || copy.IsEgg || !(copy.Format >= 6 || copy is PK3))
+            throw new InvalidDataException("This generated Pokémon is not editable in this preview.");
+        if (Save is { } sav && copy.GetType() != sav.BlankPKM.GetType())
+            throw new InvalidDataException("Generated Pokémon format does not match the open save.");
+        ValidateEntityEVs(copy);
+        if (Save == null)
+        {
+            Reset(); Changed = HasAppliedChanges = true; FileName = $"draft.{copy.Extension}";
+        }
+        Entity = copy; IsDraft = true; Box = Slot = -1; IsPartySelection = false;
+    }
+
     public void ImportDraft(byte[] data, string name)
     {
         var sav = Save ?? throw new InvalidOperationException("Open a save first.");

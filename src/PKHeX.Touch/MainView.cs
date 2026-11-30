@@ -8,7 +8,7 @@ using PKHeX.Core;
 
 namespace PKHeX.Touch;
 
-public sealed class MainView : UserControl
+public sealed partial class MainView : UserControl
 {
     readonly EditorSession session = new();
     readonly StackPanel editor = new() { Spacing = 8 };
@@ -41,13 +41,13 @@ public sealed class MainView : UserControl
             new TextBlock { Text = "Original files are backed up privately and never overwritten by this preview. Export a copy, then test it in your game.", TextWrapping = TextWrapping.Wrap }, Button("Export a backup", ExportBackup) } };
         official.Click += async (_, _) => await Run(async () => { if (officialUri != null) await TopLevel.GetTopLevel(this)!.Launcher.LaunchUriAsync(officialUri); });
         download.Click += async (_, _) => await Run(async () => { if (pending || session.Changed || session.IsDraft) throw new InvalidOperationException("Export your work and close the session before updating."); if (apkUri != null) await TopLevel.GetTopLevel(this)!.Launcher.LaunchUriAsync(apkUri); });
-        pages = new TabControl { ItemsSource = new[] { new TabItem { Header = "Editor", Content = Scroll(editor) }, new TabItem { Header = "Boxes", Content = Scroll(boxes) }, new TabItem { Header = "Updates", Content = Scroll(settings) } } };
+        pages = new TabControl { ItemsSource = new[] { new TabItem { Header = "Editor", Content = Scroll(editor) }, new TabItem { Header = "Boxes", Content = Scroll(boxes) }, new TabItem { Header = "Updates", Content = Scroll(settings) }, new TabItem { Header = "Database", Content = Scroll(database) } } };
         var root = new DockPanel { Margin = new Thickness(12), LastChildFill = true };
         var top = new Border { Background = Blue, CornerRadius = new CornerRadius(8), Padding = new Thickness(6), Child = header };
         DockPanel.SetDock(top, Dock.Top); root.Children.Add(top);
         var bottom = new Border { Padding = new Thickness(8), Child = status, Background = Green, CornerRadius = new CornerRadius(6) };
         DockPanel.SetDock(bottom, Dock.Bottom); root.Children.Add(bottom); root.Children.Add(pages);
-        Content = root; RenderEditor(); RenderBoxes();
+        Content = root; RenderEditor(); RenderBoxes(); BuildDatabase();
         AttachedToVisualTree += async (_, _) => { if (!checkedOnce) { checkedOnce = true; await CheckUpdates(); } };
     }
     static ScrollViewer Scroll(Control c) => new() { Content = c, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -207,6 +207,14 @@ public sealed class MainView : UserControl
         if (session.IsPartySelection) editor.Children.Add(new TextBlock { Text = "Party Pokémon: applying changes recalculates stats, restores HP and clears status.", TextWrapping = TextWrapping.Wrap });
         var legality = new TextBlock { TextWrapping = TextWrapping.Wrap }; editor.Children.Add(legality);
         try { legality.Text = new LegalityAnalysis(pk).Valid ? "✓ Legal according to Core" : "⚠ Core reports legality issues"; } catch { legality.Text = "Legality check unavailable for this entity."; }
+        var report = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false, FontSize = 13 };
+        editor.Children.Add(Button("Legality report", () => {
+            if (pending) throw new InvalidOperationException("Apply or revert fields before checking legality.");
+            report.IsVisible = !report.IsVisible;
+            if (report.IsVisible) report.Text = DatabaseService.Report(pk, session.Save);
+            return Task.CompletedTask;
+        }));
+        editor.Children.Add(report);
         var main = new StackPanel { Spacing = 8 }; var met = new StackPanel { Spacing = 8 }; var stats = new StackPanel { Spacing = 8 }; var moves = new StackPanel { Spacing = 8 }; var ot = new StackPanel { Spacing = 8 };
         main.Children.Add(new TextBlock { Text = $"Species: {EditorSession.SpeciesName(pk)} • Gender: {new[] { "Male", "Female", "Genderless" }[Math.Min(2, (int)pk.Gender)]}" });
         if (!session.CanEdit) editor.Children.Add(new TextBlock { Text = "Read-only: unsupported format, egg, or invalid data.", TextWrapping = TextWrapping.Wrap });
