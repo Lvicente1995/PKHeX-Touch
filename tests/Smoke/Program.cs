@@ -28,3 +28,36 @@ foreach (var (format, species, context) in new (int, ushort, EntityContext)[] { 
     if (reopened.Entity?.Species != species) throw new Exception("Reopen failed: " + format);
 }
 Console.WriteLine("Synthetic PK3, PK8 and PK9 draft round trips passed.");
+
+
+// EV regression: reject before modifying the session, including the user's 1009-EV case.
+static void Reject(Action action)
+{
+    try { action(); }
+    catch (InvalidDataException) { return; }
+    throw new Exception("Expected EV validation failure.");
+}
+foreach (var (format, species) in new (int, ushort)[] { (3, 255), (8, 810), (9, 906) })
+{
+    var evSession = new EditorSession(); evSession.CreateDraft(format, species);
+    var before = evSession.ExportEntity();
+    var excessive = evSession.Entity!.Clone();
+    excessive.EV_ATK = 252; excessive.EV_DEF = 252; excessive.EV_SPA = 252; excessive.EV_SPE = 253;
+    Reject(() => evSession.Apply(excessive));
+    if (!before.SequenceEqual(evSession.ExportEntity())) throw new Exception("Rejected apply mutated the session.");
+    var limit = evSession.Entity.Clone(); limit.EV_ATK = 252; limit.EV_SPE = 252; limit.EV_HP = 6;
+    evSession.Apply(limit);
+    if (EditorSession.ReadEVs(evSession.Entity!).Sum() != 510) throw new Exception("510 EV boundary failed.");
+    var above = limit.Clone(); above.EV_HP = 7;
+    Reject(() => evSession.Apply(above));
+    Reject(() => EditorSession.ValidateEVs(limit, [256,0,0,0,0,0]));
+    if (format == 3) EditorSession.ValidateEVs(limit, [255,255,0,0,0,0]);
+    else Reject(() => EditorSession.ValidateEVs(limit, [253,0,0,0,0,0]));
+    evSession.AdvancedEVs = true; evSession.Apply(excessive);
+    if (EditorSession.ReadEVs(evSession.Entity!).Sum() != 1009) throw new Exception("Advanced EV round trip failed.");
+    evSession.AdvancedEVs = false; Reject(() => evSession.Apply(excessive.Clone()));
+    evSession.Apply(limit);
+    var exported = evSession.Export(); evSession.MarkExported();
+    if (evSession.Changed || !exported.SequenceEqual(evSession.Export())) throw new Exception("Repeated export lost edits.");
+}
+Console.WriteLine("EV limits, explicit override, rejected-apply integrity and repeat export passed.");

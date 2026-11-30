@@ -11,8 +11,49 @@ public sealed class EditorSession
     public int Box { get; private set; } = -1;
     public int Slot { get; private set; } = -1;
     public bool Changed { get; private set; }
+    bool HasAppliedChanges;
     public bool IsPartySelection { get; private set; }
     public bool IsDraft { get; private set; }
+    public bool AdvancedEVs { get; set; }
+    // Only formats with the ordinary EV system; Let's Go and Legends Arceus use other mechanics.
+    public static bool UsesStandardEVs(PKM pk) => pk is PK3 or PK6 or PK7 or PK8 or PB8 or PK9 or PA9;
+    public static int[] ReadEVs(PKM pk) => [pk.EV_HP, pk.EV_ATK, pk.EV_DEF, pk.EV_SPA, pk.EV_SPD, pk.EV_SPE];
+    public static int EVCap(PKM pk, bool advanced) => advanced ? 255 : Math.Min(pk.MaxEV, pk.Format <= 5 ? 255 : 252);
+    public static void ValidateEVs(PKM pk, IReadOnlyList<int> values, bool advanced = false)
+    {
+        if (!UsesStandardEVs(pk)) throw new InvalidOperationException("This format does not use the standard EV editor.");
+        if (values.Count != 6 || values.Any(v => v < 0 || v > EVCap(pk, advanced)))
+            throw new InvalidDataException($"EVs must be between 0 and {EVCap(pk, advanced)} per stat.");
+        if (!advanced && values.Sum() > 510)
+            throw new InvalidDataException($"EV total {values.Sum()} exceeds 510. Reduce it by {values.Sum() - 510}.");
+    }
+    void ValidateEntityEVs(PKM pk)
+    {
+        if (UsesStandardEVs(pk)) ValidateEVs(pk, ReadEVs(pk), AdvancedEVs);
+    }
+    public void MarkExported() { if (!IsDraft || Save == null) Changed = false; }
+    public void DiscardDraft()
+    {
+        if (!IsDraft || Save == null) throw new InvalidOperationException("No in-save draft.");
+        Entity = null; Box = Slot = -1; IsPartySelection = IsDraft = false;
+    }
+    public void CopySelectionToDraft()
+    {
+        if (Save == null || IsDraft || !CanEdit) throw new InvalidOperationException("Select an editable Pokémon in a save first.");
+        Entity = Entity!.Clone(); IsDraft = true; Box = Slot = -1; IsPartySelection = false;
+    }
+    public void InsertDraft(int box, int slot)
+    {
+        var sav = Save ?? throw new InvalidOperationException("Open a save first.");
+        var pk = Entity ?? throw new InvalidOperationException("No draft selected.");
+        if (!IsDraft || !CanEdit || pk.GetType() != sav.BlankPKM.GetType()) throw new InvalidOperationException("Draft format does not match the save.");
+        if (box < 0 || box >= sav.BoxCount || slot < 0 || slot >= sav.BoxSlotCount) throw new ArgumentOutOfRangeException(nameof(slot));
+        if (sav.GetBoxSlotAtIndex(box, slot).Species != 0) throw new InvalidOperationException("Select an empty box slot; existing Pokémon will not be overwritten.");
+        ValidateEntityEVs(pk);
+        var copy = pk.Clone(); copy.RefreshChecksum();
+        sav.SetBoxSlotAtIndex(copy, box, slot, EntityImportSettings.None);
+        Changed = HasAppliedChanges = true; IsDraft = false; Select(box, slot);
+    }
     public bool CanEdit => Entity is { Valid: true, IsEgg: false } pk && (pk.Format >= 6 || pk is PK3);
     private byte[] original = [];
     public static readonly string BackupDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "backups");
@@ -37,13 +78,14 @@ public sealed class EditorSession
         File.WriteAllBytes(Path.Combine(BackupDirectory, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}-{Path.GetFileName(name)}"), data);
         original = data.ToArray();
         FileName = Path.GetFileName(name);
-        Save = save; Entity = entity; Box = Slot = -1; Changed = false; IsPartySelection = IsDraft = false;
+        Save = save; Entity = entity; Box = Slot = -1; Changed = false; HasAppliedChanges = false; IsPartySelection = IsDraft = false; AdvancedEVs = false;
     }
 
-    public void Reset() { Save = null; Entity = null; FileName = ""; Box = Slot = -1; Changed = false; IsPartySelection = IsDraft = false; original = []; }
+    public void Reset() { Save = null; Entity = null; FileName = ""; Box = Slot = -1; Changed = false; HasAppliedChanges = false; IsPartySelection = IsDraft = false; original = []; AdvancedEVs = false; }
 
     public void Select(int box, int slot)
     {
+        if (IsDraft) throw new InvalidOperationException("Insert or discard the draft first.");
         var save = Save ?? throw new InvalidOperationException("Open a save first.");
         if (box < 0 || box >= save.BoxCount || slot < 0 || slot >= save.BoxSlotCount)
             throw new ArgumentOutOfRangeException(nameof(slot));
@@ -53,6 +95,7 @@ public sealed class EditorSession
 
     public void SelectParty(int slot)
     {
+        if (IsDraft) throw new InvalidOperationException("Insert or discard the draft first.");
         var save = Save ?? throw new InvalidOperationException("Open a save first.");
         if (!save.HasParty || slot < 0 || slot >= Math.Min(6, save.PartyCount)) throw new ArgumentOutOfRangeException(nameof(slot));
         var pk = save.GetPartySlotAtIndex(slot);
@@ -72,7 +115,30 @@ public sealed class EditorSession
         pk.MetLevel = 1;
         pk.Ball = 4;
         pk.RefreshChecksum();
-        Reset(); Entity = pk; IsDraft = true; Changed = true; FileName = $"draft.{pk.Extension}";
+        if (Save is { } sav)
+        {
+            if (IsDraft) throw new InvalidOperationException("Insert or discard the existing draft first.");
+            if (pk.GetType() != sav.BlankPKM.GetType()) throw new InvalidOperationException("Draft format does not match the open save.");
+            pk.Version = sav.Version;
+            pk.OriginalTrainerName = sav.OT;
+            pk.TID16 = sav.TID16; pk.SID16 = sav.SID16;
+            pk.RefreshChecksum();
+            Entity = pk; IsDraft = true; Box = Slot = -1; IsPartySelection = false;
+        }
+        else { Reset(); Entity = pk; IsDraft = true; Changed = HasAppliedChanges = true; FileName = $"draft.{pk.Extension}"; }
+    }
+
+    public void ImportDraft(byte[] data, string name)
+    {
+        var sav = Save ?? throw new InvalidOperationException("Open a save first.");
+        if (IsDraft) throw new InvalidOperationException("Insert or discard the existing draft first.");
+        var ext = Path.GetExtension(name).ToLowerInvariant();
+        if (!ext.StartsWith(".pk") && ext is not (".pb7" or ".pb8" or ".pa8" or ".pa9" or ".ek8" or ".ek9"))
+            throw new InvalidDataException("Select an individual Pokémon file, not a save.");
+        var pk = EntityFormat.GetFromBytes(data.ToArray(), EntityFileExtension.GetContextFromExtension(ext));
+        if (pk is null || !pk.Valid || pk.Species == 0 || pk.IsEgg || pk.GetType() != sav.BlankPKM.GetType() || !(pk.Format >= 6 || pk is PK3))
+            throw new InvalidDataException("Unsupported, invalid, or mismatched Pokémon file. Cross-generation conversion is not supported.");
+        Entity = pk; IsDraft = true; Box = Slot = -1; IsPartySelection = false;
     }
 
     public void Apply(PKM edited)
@@ -83,8 +149,9 @@ public sealed class EditorSession
             throw new InvalidOperationException("Changing species or file format is not supported in this preview.");
         if (old is PK3 && (old.PID != edited.PID || old.Gender != edited.Gender || old.Nature != edited.Nature || old.Ability != edited.Ability))
             throw new InvalidOperationException("Gen III PID-dependent fields are read-only in this preview.");
+        ValidateEntityEVs(edited);
         edited.RefreshChecksum();
-        if (Save is not null)
+        if (Save is not null && !IsDraft)
         {
             if (Slot < 0) throw new InvalidOperationException("No slot selected.");
             if (IsPartySelection)
@@ -99,12 +166,13 @@ public sealed class EditorSession
                 Save.SetBoxSlotAtIndex(edited.Clone(), Box, Slot, EntityImportSettings.None);
             }
         }
-        Entity = edited.Clone(); Changed = true;
+        Entity = edited.Clone(); if (!IsDraft || Save == null) Changed = HasAppliedChanges = true;
     }
 
     public byte[] Export()
     {
-        if (!Changed && !IsDraft) return original.ToArray();
+        if (IsDraft && Save != null) throw new InvalidOperationException("Insert or discard the draft before exporting the save.");
+        if (!HasAppliedChanges && !IsDraft) return original.ToArray();
         if (Save is { } sav)
         {
             var bytes = sav.Write().ToArray();
