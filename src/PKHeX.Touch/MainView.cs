@@ -21,7 +21,11 @@ public sealed class MainView : UserControl
     readonly TabControl pages;
     bool renderingBoxes;
     Uri? officialUri, apkUri;
-    bool pending, busy, checkedOnce;
+    // Compare the current values with the last rendered entity instead of latching
+    // UI events. Avalonia can raise change events as controls attach or rebuild.
+    readonly List<Func<bool>> fieldChanges = [];
+    bool pending => session.CanEdit && fieldChanges.Any(changed => changed());
+    bool busy, checkedOnce;
     int currentBox;
     static readonly IBrush Blue = Brush.Parse("#DCE8F3");
     static readonly IBrush Green = Brush.Parse("#DCE9D9");
@@ -59,7 +63,7 @@ public sealed class MainView : UserControl
         await using var stream = await files[0].OpenReadAsync();
         using var mem = new MemoryStream(); byte[] buf = new byte[65536]; int read;
         while ((read = await stream.ReadAsync(buf)) > 0) { if (mem.Length + read > 64 * 1024 * 1024) throw new InvalidDataException("File exceeds 64 MB."); mem.Write(buf, 0, read); }
-        session.Open(mem.ToArray(), files[0].Name); currentBox = 0; pending = false;
+        session.Open(mem.ToArray(), files[0].Name); currentBox = 0;
         RenderEditor(); RenderBoxes(); pages.SelectedIndex = session.Save is null ? 0 : 1;
         status.Text = $"Opened {session.FileName}. Original backed up.";
     }
@@ -91,7 +95,7 @@ public sealed class MainView : UserControl
         status.Text = "Confirm closing at the top of Editor.";
         return Task.CompletedTask;
     }
-    void CloseNow() { session.Reset(); pending = false; RenderEditor(); RenderBoxes(); pages.SelectedIndex = 0; status.Text = "Session closed. Original file unchanged."; }
+    void CloseNow() { session.Reset(); RenderEditor(); RenderBoxes(); pages.SelectedIndex = 0; status.Text = "Session closed. Original file unchanged."; }
     async Task ImportPokemon()
     {
         if (pending || session.IsDraft) throw new InvalidOperationException("Apply or revert fields, or finish the existing draft first.");
@@ -108,7 +112,7 @@ public sealed class MainView : UserControl
         int fixedFormat = session.Save?.BlankPKM switch { PK3 => 0, PK8 => 1, PK9 => 2, null => -1, _ => -2 };
         if (fixedFormat == -2) throw new InvalidOperationException("New drafts in this save format are not supported yet.");
         pages.SelectedIndex = 0;
-        editor.Children.Clear(); edits.Clear();
+        fieldChanges.Clear(); edits.Clear(); editor.Children.Clear();
         editor.Children.Add(new TextBlock { Text = session.Save == null ? "New standalone Pokémon" : "New Pokémon in open save", FontSize = 20, FontWeight = FontWeight.Bold });
         editor.Children.Add(new TextBlock { Text = "Choose a species. This creates a draft, not a guaranteed legal encounter. Export it or insert it into an empty slot in the open save.", TextWrapping = TextWrapping.Wrap });
         var format = new ComboBox { ItemsSource = new[] { "Gen III (.pk3)", "Gen VIII (.pk8)", "Gen IX (.pk9)" }, SelectedIndex = Math.Max(0, fixedFormat), IsEnabled = fixedFormat < 0, HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -188,7 +192,7 @@ public sealed class MainView : UserControl
     }
     void RenderEditor()
     {
-        editor.Children.Clear(); edits.Clear(); editor.Margin = new Thickness(4, 12);
+        fieldChanges.Clear(); edits.Clear(); editor.Children.Clear(); editor.Margin = new Thickness(4, 12);
 
         var pk = session.Entity;
         if (pk == null) { editor.Children.Add(new TextBlock { Text = "No Pokémon selected. Open a Pokémon file or select an occupied box slot.", TextWrapping = TextWrapping.Wrap }); return; }
@@ -197,7 +201,7 @@ public sealed class MainView : UserControl
         if (session.IsDraft)
         {
             editor.Children.Add(new TextBlock { Text = session.Save == null ? "Standalone draft — legality is not guaranteed." : "Draft — apply fields, then select an empty box slot.", TextWrapping = TextWrapping.Wrap });
-            if (session.Save != null) editor.Children.Add(Row(Button("Choose box slot", () => { if (pending) throw new InvalidOperationException("Apply or revert fields first."); pages.SelectedIndex = 1; return Task.CompletedTask; }), Button("Discard draft…", ConfirmDiscardDraft)));
+            if (session.Save != null) editor.Children.Add(Row(Button("Choose box slot", () => { if (pending) throw new InvalidOperationException("Apply or revert fields first."); pages.SelectedIndex = 1; status.Text = "Tap an empty PC box slot to insert the draft."; return Task.CompletedTask; }), Button("Discard draft…", ConfirmDiscardDraft)));
         }
         else if (session.Save != null && session.CanEdit) editor.Children.Add(Button("Clone to draft", () => { if (pending) throw new InvalidOperationException("Apply or revert fields first."); session.CopySelectionToDraft(); RenderEditor(); RenderBoxes(); status.Text = "Clone ready. Choose an empty box slot."; return Task.CompletedTask; }));
         if (session.IsPartySelection) editor.Children.Add(new TextBlock { Text = "Party Pokémon: applying changes recalculates stats, restores HP and clears status.", TextWrapping = TextWrapping.Wrap });
@@ -212,7 +216,7 @@ public sealed class MainView : UserControl
         if (pk.Format >= 2) AddChoice(main, "Held item", GameInfo.Strings.GetItemStrings(pk.Context, pk.Version), pk.HeldItem, pk.MaxItemID, (p,v) => p.HeldItem = v);
         if (pk.Format >= 6) { AddChoice(main, "Gender", new[] { "Male", "Female", "Genderless" }, pk.Gender, 2, (p,v) => p.Gender = (byte)v); AddChoice(main, "Nature", GameInfo.Strings.natures, (int)pk.Nature, 24, (p,v) => p.Nature = (Nature)v); AddChoice(main, "Ability", GameInfo.Strings.abilitylist, pk.Ability, pk.MaxAbilityID, (p,v) => p.SetAbility(v)); }
         Action<PKM>? shinyEdit = null;
-        if (pk.Format >= 6) { var shiny = new CheckBox { Content = "Shiny ★", IsChecked = pk.IsShiny }; main.Children.Add(shiny); shiny.IsCheckedChanged += (_, _) => pending = true; shinyEdit = p => { if (p.IsShiny != (shiny.IsChecked == true)) p.SetIsShiny(shiny.IsChecked == true); }; }
+        if (pk.Format >= 6) { var shiny = new CheckBox { Content = "Shiny ★", IsChecked = pk.IsShiny }; main.Children.Add(shiny); fieldChanges.Add(() => (shiny.IsChecked == true) != pk.IsShiny); shinyEdit = p => { if (p.IsShiny != (shiny.IsChecked == true)) p.SetIsShiny(shiny.IsChecked == true); }; }
         if (pk is PK3) main.Children.Add(new TextBlock { Text = $"Nature: {pk.Nature} • Ability: {EditorSession.NameAt(GameInfo.Strings.abilitylist, pk.Ability)}" });
         met.Children.Add(new TextBlock { Text = $"Origin: {GameName(pk.Version)} • Location ID: {pk.MetLocation}", TextWrapping = TextWrapping.Wrap });
         if (pk.Format >= 3) AddNumber(met, "Met level", pk.MetLevel, 0, 100, (p,v) => p.MetLevel = (byte)v);
@@ -232,10 +236,10 @@ public sealed class MainView : UserControl
         {
             Cell(new TextBlock { Text = names[i], VerticalAlignment = VerticalAlignment.Center }, i+1, 0);
             var iv = new TextBox { Text = ivs[i].ToString(), MaxLength = 2, MinHeight = 38 };
-            ivControls.Add(iv); Cell(iv,i+1,1); iv.TextChanged += (_,_) => pending = true;
+            ivControls.Add(iv); Cell(iv,i+1,1);
             if (!standard) continue;
             var ev = new TextBox { Text = evs[i].ToString(), MaxLength = 3, MinHeight = 38 };
-            evControls.Add(ev); Cell(ev,i+1,2); ev.TextChanged += (_,_) => { pending = true; RefreshCounter(); };
+            evControls.Add(ev); Cell(ev,i+1,2); ev.TextChanged += (_,_) => RefreshCounter();
         }
         void RefreshCounter()
         {
@@ -250,6 +254,8 @@ public sealed class MainView : UserControl
         stats.Children.Add(table);
         stats.Children.Add(Row(Button("Max IVs", () => { foreach (var c in ivControls) c.Text = pk.MaxIV.ToString(); return Task.CompletedTask; }), Button("Reset EVs", () => { foreach (var c in evControls) c.Text = "0"; return Task.CompletedTask; })));
         RefreshCounter();
+        fieldChanges.Add(() => ivControls.Where((c,i) => !int.TryParse(c.Text, out int v) || v != ivs[i]).Any());
+        if (standard) fieldChanges.Add(() => evControls.Where((c,i) => !int.TryParse(c.Text, out int v) || v != evs[i]).Any());
         edits.Add(p => {
             var ivValues = ivControls.Select(c => int.TryParse(c.Text, out int v) ? v : -1).ToArray();
             if (ivValues.Any(v => v < 0 || v > pk.MaxIV)) throw new InvalidDataException($"IVs must be between 0 and {pk.MaxIV}.");
@@ -265,19 +271,19 @@ public sealed class MainView : UserControl
         if(pk.Format>=3) AddNumber(ot,"SID (raw 16-bit)",pk.SID16,0,65535,(p,v)=>p.SID16=(ushort)v);
         ot.Children.Add(new TextBlock { Text = $"Displayed TID: {pk.DisplayTID} · Displayed SID: {pk.DisplaySID}\nRaw IDs are not the six-digit modern display IDs.", TextWrapping=TextWrapping.Wrap });
         foreach (var panel in new[] { main, met, stats, moves, ot }) panel.IsEnabled = session.CanEdit;
-        if (session.CanEdit) editor.Children.Add(Row(Button("Apply changes", () => { if (!pending) return Task.CompletedTask; var clone=pk.Clone(); foreach(var change in edits) change(clone); shinyEdit?.Invoke(clone); session.Apply(clone); pending=false; RenderEditor(); RenderBoxes(); status.Text="Applied in memory. Export a copy to save."; return Task.CompletedTask; }), Button("Revert fields", () => { pending=false; RenderEditor(); return Task.CompletedTask; })));
+        if (session.CanEdit) editor.Children.Add(Row(Button("Apply changes", () => { if (!pending) { status.Text = session.IsDraft && session.Save != null ? "No pending fields. Choose an empty box slot." : "No pending field changes."; return Task.CompletedTask; } var clone=pk.Clone(); foreach(var change in edits) change(clone); shinyEdit?.Invoke(clone); session.Apply(clone); RenderEditor(); RenderBoxes(); status.Text=session.IsDraft && session.Save != null ? "Draft changes applied. Choose an empty box slot." : "Applied in memory. Export a copy to save."; return Task.CompletedTask; }), Button("Revert fields", () => { RenderEditor(); status.Text="Fields reverted to last applied values."; return Task.CompletedTask; })));
         editor.Children.Add(new TabControl { ItemsSource = new[] { new TabItem { Header="Main",Content=main,FontSize=14 },new TabItem {Header="Met",Content=met,FontSize=14},new TabItem {Header="Stats",Content=stats,FontSize=14},new TabItem {Header="Moves",Content=moves,FontSize=14},new TabItem {Header="OT",Content=ot,FontSize=14} } });
     }
     Task ConfirmDiscardDraft()
     {
         var prompt = new StackPanel { Spacing = 5 };
         prompt.Children.Add(new TextBlock { Text = "Discard the draft? Existing save changes are retained.", TextWrapping = TextWrapping.Wrap });
-        prompt.Children.Add(Row(Button("Discard draft", () => { session.DiscardDraft(); pending = false; RenderEditor(); RenderBoxes(); status.Text = "Draft discarded. Save retained."; return Task.CompletedTask; }), Button("Cancel", () => { editor.Children.Remove(prompt); return Task.CompletedTask; })));
+        prompt.Children.Add(Row(Button("Discard draft", () => { session.DiscardDraft(); RenderEditor(); RenderBoxes(); status.Text = "Draft discarded. Save retained."; return Task.CompletedTask; }), Button("Cancel", () => { editor.Children.Remove(prompt); return Task.CompletedTask; })));
         editor.Children.Insert(0, prompt); status.Text = "Confirm at the top of Editor."; return Task.CompletedTask;
     }
     static void Label(StackPanel panel,string label) => panel.Children.Add(new TextBlock { Text=label, FontWeight=FontWeight.Medium });
-    void AddText(StackPanel panel,string label,string value,int max,Action<PKM,string> setter) { Label(panel,label); var t=new TextBox {Text=value,MaxLength=max,MinHeight=42}; panel.Children.Add(t); t.TextChanged+=(_,_)=>{if(t.Text!=value)pending=true;}; edits.Add(p=>{var v=t.Text??"";if(v!=value)setter(p,v);}); }
-    NumericUpDown AddNumber(StackPanel panel,string label,int value,int min,int max,Action<PKM,int> setter) { Label(panel,label); var n=new NumericUpDown {Minimum=Math.Min(min,value),Maximum=Math.Max(max,value),Value=value,Increment=1,FormatString="0",MinHeight=42}; panel.Children.Add(n); n.ValueChanged+=(_,_)=>pending=true; edits.Add(p=>{var v=(int)(n.Value??throw new InvalidDataException(label+" is required."));if(v!=value){if(v<min||v>max)throw new InvalidDataException(label+" is out of range.");setter(p,v);}}); return n; }
-    void AddChoice(StackPanel panel,string label,IReadOnlyList<string> source,int value,int max,Action<PKM,int> setter) { Label(panel,label); var options=Enumerable.Range(0,Math.Min(source.Count,max+1)).Where(i=>i==value||!string.IsNullOrWhiteSpace(source[i])).Select(i=>new Choice(i,source[i])).ToArray(); var c=new AutoCompleteBox {ItemsSource=options,Text=options.FirstOrDefault(x=>x.Id==value)?.ToString()??"",MinHeight=42,FilterMode=AutoCompleteFilterMode.Contains}; panel.Children.Add(c); c.TextChanged+=(_,_)=>{if(c.Text!=options.FirstOrDefault(x=>x.Id==value)?.ToString())pending=true;}; edits.Add(p=>{var selected=options.FirstOrDefault(x=>x.ToString()==c.Text);if(selected==null)throw new InvalidDataException("Choose a valid "+label+" from the list.");if(selected.Id!=value)setter(p,selected.Id);}); }
+    void AddText(StackPanel panel,string label,string value,int max,Action<PKM,string> setter) { Label(panel,label); var t=new TextBox {Text=value,MaxLength=max,MinHeight=42}; panel.Children.Add(t); fieldChanges.Add(() => (t.Text ?? "") != value); edits.Add(p=>{var v=t.Text??"";if(v!=value)setter(p,v);}); }
+    NumericUpDown AddNumber(StackPanel panel,string label,int value,int min,int max,Action<PKM,int> setter) { Label(panel,label); var n=new NumericUpDown {Minimum=Math.Min(min,value),Maximum=Math.Max(max,value),Value=value,Increment=1,FormatString="0",MinHeight=42}; panel.Children.Add(n); fieldChanges.Add(() => n.Value != value); edits.Add(p=>{var v=(int)(n.Value??throw new InvalidDataException(label+" is required."));if(v!=value){if(v<min||v>max)throw new InvalidDataException(label+" is out of range.");setter(p,v);}}); return n; }
+    void AddChoice(StackPanel panel,string label,IReadOnlyList<string> source,int value,int max,Action<PKM,int> setter) { Label(panel,label); var options=Enumerable.Range(0,Math.Min(source.Count,max+1)).Where(i=>i==value||!string.IsNullOrWhiteSpace(source[i])).Select(i=>new Choice(i,source[i])).ToArray(); var initial=options.FirstOrDefault(x=>x.Id==value)?.ToString()??""; var c=new AutoCompleteBox {ItemsSource=options,Text=initial,MinHeight=42,FilterMode=AutoCompleteFilterMode.Contains}; panel.Children.Add(c); fieldChanges.Add(() => (c.Text ?? "") != initial); edits.Add(p=>{var selected=options.FirstOrDefault(x=>x.ToString()==c.Text);if(selected==null)throw new InvalidDataException("Choose a valid "+label+" from the list.");if(selected.Id!=value)setter(p,selected.Id);}); }
     sealed record Choice(int Id,string Name) {public override string ToString()=>$"{Name} (#{Id})";}
 }
