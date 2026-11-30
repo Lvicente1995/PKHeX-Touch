@@ -11,6 +11,8 @@
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <AndroidManifest>Properties/AndroidManifest.xml</AndroidManifest>
     <PublishTrimmed>false</PublishTrimmed>
+    <RunAOTCompilation>false</RunAOTCompilation>
+    <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Android" Version="$(AvaloniaVersion)" />
