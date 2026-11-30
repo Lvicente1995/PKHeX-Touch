@@ -104,7 +104,7 @@ public sealed partial class MainView : UserControl
         await using var stream = await files[0].OpenReadAsync();
         using var mem = new MemoryStream(); byte[] buffer = new byte[4096]; int read;
         while ((read = await stream.ReadAsync(buffer)) > 0) { if (mem.Length + read > 65536) throw new InvalidDataException("Pokémon file exceeds 64 KB."); mem.Write(buffer, 0, read); }
-        session.ImportDraft(mem.ToArray(), files[0].Name); RenderEditor(); RenderBoxes(); pages.SelectedIndex = 0; status.Text = "Imported draft. Apply changes, then choose an empty box slot.";
+        session.ImportDraft(mem.ToArray(), files[0].Name); RenderEditor(); RenderBoxes(); pages.SelectedIndex = 0; status.Text = "Imported draft. Apply changes, then choose a party or PC destination.";
     }
     Task NewPokemon()
     {
@@ -130,7 +130,7 @@ public sealed partial class MainView : UserControl
             var selected = options.FirstOrDefault(x => x.ToString() == species.Text);
             if (selected == null) throw new InvalidOperationException("Choose a species from the suggestions.");
             session.CreateDraft(format.SelectedIndex switch { 0 => 3, 1 => 8, _ => 9 }, (ushort)selected.Id);
-            RenderEditor(); RenderBoxes(); status.Text = session.Save == null ? "Draft created. Check legality and export the Pokémon file." : "Draft created. Apply changes, then tap an empty box slot to insert."; return Task.CompletedTask;
+            RenderEditor(); RenderBoxes(); status.Text = session.Save == null ? "Draft created. Check legality and export the Pokémon file." : "Draft created. Apply changes, then choose a party or PC destination."; return Task.CompletedTask;
         }), Button("Cancel", () => { RenderEditor(); return Task.CompletedTask; })));
         return Task.CompletedTask;
     }
@@ -149,8 +149,30 @@ public sealed partial class MainView : UserControl
             var sav = session.Save;
             if (sav == null) { boxes.Children.Add(new TextBlock { Text = "Open a save file to view PC boxes and party." }); return; }
             boxes.Children.Add(new TextBlock { Text = $"Pokémon {GameName(sav.Version)}", FontSize = 19, FontWeight = FontWeight.Bold });
-            if (session.IsDraft) boxes.Children.Add(new TextBlock { Text = "Draft ready: tap an empty slot to insert. Occupied slots are protected.", TextWrapping = TextWrapping.Wrap });
-            else boxes.Children.Add(Button("Import Pokémon", ImportPokemon));
+            if (session.IsDraft) boxes.Children.Add(new TextBlock { Text = "Draft ready: tap the next empty party slot or an empty PC slot. Occupied PC slots are protected; party replacement requires confirmation.", TextWrapping = TextWrapping.Wrap });
+            else boxes.Children.Add(Row(Button("Import Pokémon", ImportPokemon), Button("Search save", ShowSaveSearch)));
+            if (sav.HasParty)
+            {
+                int count = Math.Clamp(sav.PartyCount, 0, 6);
+                bool canManage = EditorSession.SupportsPartyManagement(sav);
+                boxes.Children.Add(new TextBlock { Text = $"Party • {count}/6", FontSize = 18, FontWeight = FontWeight.Bold });
+                if (session.IsDraft && !canManage) boxes.Children.Add(new TextBlock { Text = "Party insertion is not enabled for this format yet.", TextWrapping = TextWrapping.Wrap });
+                var party = new UniformGrid { Columns = 6, Background = Blue };
+                for (int i = 0; i < 6; i++)
+                {
+                    int slot = i; var pk = i < count ? sav.GetPartySlotAtIndex(i) : null;
+                    bool placing = session.IsDraft && canManage && slot <= count;
+                    if (placing && slot < count)
+                    {
+                        var replace = Button("", () => ConfirmPartyReplace(slot));
+                        replace.HorizontalAlignment = HorizontalAlignment.Stretch; replace.MinWidth = 0; replace.Padding = new Thickness(0,2); replace.Margin = new Thickness(1);
+                        replace.Content = new StackPanel { Children = { SpriteCatalog.View(pk!, 44), new TextBlock { Text = $"{slot+1}", HorizontalAlignment = HorizontalAlignment.Center } } };
+                        party.Children.Add(replace);
+                    }
+                    else party.Children.Add(SlotButton(pk, slot, () => { if (placing) { session.InsertDraftParty(slot); status.Text = "Added to party. Export save to keep it."; } else session.SelectParty(slot); }, placing));
+                }
+                boxes.Children.Add(party);
+            }
             if (sav.BoxCount > 0)
             {
                 currentBox = Math.Clamp(currentBox, 0, sav.BoxCount - 1);
@@ -166,18 +188,80 @@ public sealed partial class MainView : UserControl
                 }
                 boxes.Children.Add(grid);
             }
-            if (sav.HasParty)
-            {
-                int count = Math.Clamp(sav.PartyCount, 0, 6);
-                boxes.Children.Add(new TextBlock { Text = $"Party • {count}/6", FontSize = 18, FontWeight = FontWeight.Bold });
-                var party = new UniformGrid { Columns = 6, Background = Blue };
-                for (int i = 0; i < 6; i++) { int slot = i; party.Children.Add(SlotButton(i < count ? sav.GetPartySlotAtIndex(i) : null, slot, () => session.SelectParty(slot))); }
-                boxes.Children.Add(party);
-            }
             Task Navigate(int delta) { currentBox = (currentBox + delta + sav.BoxCount) % sav.BoxCount; RenderBoxes(); return Task.CompletedTask; }
         }
         finally { renderingBoxes = false; }
     }
+    Task ShowSaveSearch()
+    {
+        if (pending || session.IsDraft) throw new InvalidOperationException("Finish the draft or apply/revert fields first.");
+        var sav = session.Save ?? throw new InvalidOperationException("Open a save first.");
+        var panel = new StackPanel { Spacing = 5 };
+        var query = new TextBox { Watermark = "Species, nickname or trainer" };
+        var shiny = new CheckBox { Content = "Shiny only" };
+        var results = new StackPanel { Spacing = 3 };
+        var summary = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        panel.Children.Add(new TextBlock { Text = "Search all boxes and party", FontWeight = FontWeight.Bold });
+        panel.Children.Add(query); panel.Children.Add(shiny);
+        panel.Children.Add(Row(Button("Search", () => {
+            if (pending || session.IsDraft || !ReferenceEquals(sav, session.Save)) throw new InvalidOperationException("Session changed. Open search again.");
+            var text = (query.Text ?? "").Trim();
+            results.Children.Clear(); int count = 0;
+            void Add(PKM pk, int box, int slot)
+            {
+                if (pk.Species == 0 || (shiny.IsChecked == true && !pk.IsShiny)) return;
+                var name = EditorSession.SpeciesName(pk);
+                if (!name.Contains(text, StringComparison.OrdinalIgnoreCase) && !pk.Nickname.Contains(text, StringComparison.OrdinalIgnoreCase) && !pk.OriginalTrainerName.Contains(text, StringComparison.OrdinalIgnoreCase)) return;
+                count++; if (count > 100) return;
+                var location = box < 0 ? $"Party {slot+1}" : $"Box {box+1}, slot {slot+1}";
+                results.Children.Add(Button($"{name} • Lv. {pk.CurrentLevel} • {location}", () => {
+                    if (pending || session.IsDraft || !ReferenceEquals(sav, session.Save)) throw new InvalidOperationException("Session changed. Search again.");
+                    if (box < 0) session.SelectParty(slot); else { currentBox = box; session.Select(box, slot); }
+                    RenderEditor(); RenderBoxes(); pages.SelectedIndex = 0; status.Text = $"Selected {location}."; return Task.CompletedTask;
+                }));
+            }
+            if (sav.HasParty) for (int i = 0; i < Math.Clamp(sav.PartyCount,0,6); i++) Add(sav.GetPartySlotAtIndex(i), -1, i);
+            for (int box = 0; box < sav.BoxCount; box++) for (int slot = 0; slot < sav.BoxSlotCount; slot++) Add(sav.GetBoxSlotAtIndex(box,slot),box,slot);
+            summary.Text = count > 100 ? $"{count} matches. Showing first 100; narrow the search." : $"{count} matches.";
+            return Task.CompletedTask;
+        }), Button("Close search", () => { RenderBoxes(); return Task.CompletedTask; })));
+        panel.Children.Add(summary); panel.Children.Add(results);
+        boxes.Children.Clear(); boxes.Children.Add(panel); return Task.CompletedTask;
+    }
+
+    Task ConfirmPartyReplace(int slot)
+    {
+        if (pending) throw new InvalidOperationException("Apply or revert pending changes first.");
+        var sav = session.Save ?? throw new InvalidOperationException("Open a save first.");
+        var draft = session.Entity;
+        var existing = sav.GetPartySlotAtIndex(slot);
+        var prompt = new StackPanel { Spacing = 4 };
+        prompt.Children.Add(new TextBlock { Text = $"Replace {EditorSession.SpeciesName(existing)} in party slot {slot+1}? The old Pokémon will be removed from this save copy.", TextWrapping = TextWrapping.Wrap });
+        prompt.Children.Add(Row(Button("Replace", () => {
+            if (pending || !session.IsDraft || !ReferenceEquals(draft, session.Entity) || !ReferenceEquals(sav, session.Save)) throw new InvalidOperationException("Draft changed. Select a destination again.");
+            session.InsertDraftParty(slot, true); RenderEditor(); RenderBoxes(); pages.SelectedIndex = 0; status.Text = "Party Pokémon replaced. Export save to keep changes."; return Task.CompletedTask;
+        }), Button("Cancel", () => { boxes.Children.Remove(prompt); return Task.CompletedTask; })));
+        boxes.Children.Insert(0, prompt); status.Text = "Confirm replacement above the party."; return Task.CompletedTask;
+    }
+    Task SlotOperation(Action action, string message)
+    {
+        if (pending) throw new InvalidOperationException("Apply or revert pending changes first.");
+        action(); if (session.Box >= 0) currentBox = session.Box;
+        RenderEditor(); RenderBoxes(); status.Text = message + " Export save to keep changes."; return Task.CompletedTask;
+    }
+    Task ConfirmDeleteSelection()
+    {
+        if (pending) throw new InvalidOperationException("Apply or revert pending changes first.");
+        var pk = session.Entity ?? throw new InvalidOperationException("Select a Pokémon first.");
+        var prompt = new StackPanel { Spacing = 4 };
+        prompt.Children.Add(new TextBlock { Text = $"Remove {EditorSession.SpeciesName(pk)} from this save copy?", TextWrapping = TextWrapping.Wrap });
+        prompt.Children.Add(Row(Button("Delete Pokémon", () => {
+            if (!ReferenceEquals(pk, session.Entity)) throw new InvalidOperationException("Selection changed.");
+            return SlotOperation(session.DeleteSelection, "Pokémon removed.");
+        }), Button("Cancel", () => { editor.Children.Remove(prompt); return Task.CompletedTask; })));
+        editor.Children.Insert(0, prompt); status.Text = "Confirm deletion at the top of Editor."; return Task.CompletedTask;
+    }
+
     Button SlotButton(PKM? pk, int slot, Action select, bool placing = false)
     {
         bool occupied = pk is { Species: > 0 };
@@ -200,10 +284,25 @@ public sealed partial class MainView : UserControl
         editor.Children.Add(Row(SpriteCatalog.View(pk, 88), title));
         if (session.IsDraft)
         {
-            editor.Children.Add(new TextBlock { Text = session.Save == null ? "Standalone draft — legality is not guaranteed." : "Draft — apply fields, then select an empty box slot.", TextWrapping = TextWrapping.Wrap });
-            if (session.Save != null) editor.Children.Add(Row(Button("Choose box slot", () => { if (pending) throw new InvalidOperationException("Apply or revert fields first."); pages.SelectedIndex = 1; status.Text = "Tap an empty PC box slot to insert the draft."; return Task.CompletedTask; }), Button("Discard draft…", ConfirmDiscardDraft)));
+            editor.Children.Add(new TextBlock { Text = session.Save == null ? "Standalone draft — legality is not guaranteed." : "Draft — apply fields, then select a party or PC destination.", TextWrapping = TextWrapping.Wrap });
+            if (session.Save != null) editor.Children.Add(Row(Button("Choose destination", () => { if (pending) throw new InvalidOperationException("Apply or revert fields first."); pages.SelectedIndex = 1; status.Text = "Tap the next empty party slot or an empty PC slot to insert the draft."; return Task.CompletedTask; }), Button("Discard draft…", ConfirmDiscardDraft)));
         }
-        else if (session.Save != null && session.CanEdit) editor.Children.Add(Button("Clone to draft", () => { if (pending) throw new InvalidOperationException("Apply or revert fields first."); session.CopySelectionToDraft(); RenderEditor(); RenderBoxes(); status.Text = "Clone ready. Choose an empty box slot."; return Task.CompletedTask; }));
+        else if (session.Save != null && session.CanEdit) editor.Children.Add(Button("Clone to draft", () => { if (pending) throw new InvalidOperationException("Apply or revert fields first."); session.CopySelectionToDraft(); RenderEditor(); RenderBoxes(); status.Text = "Clone ready. Choose a party or PC destination."; return Task.CompletedTask; }));
+        if (!session.IsDraft && session.Save is { } sav && session.CanEdit)
+        {
+            if (EditorSession.SupportsPartyManagement(sav))
+            {
+                if (session.IsPartySelection)
+                {
+                    var up = Button("Move left", () => SlotOperation(() => session.SwapPartySelection(-1), "Party reordered.")); up.IsEnabled = session.Slot > 0;
+                    var down = Button("Move right", () => SlotOperation(() => session.SwapPartySelection(1), "Party reordered.")); down.IsEnabled = session.Slot < sav.PartyCount-1;
+                    editor.Children.Add(Row(up, down));
+                    editor.Children.Add(Button("Move to first empty PC slot", () => SlotOperation(() => session.MoveSelectionToBox(currentBox), "Moved to PC.")));
+                }
+                else if (session.Box >= 0) editor.Children.Add(Button("Move to party", () => SlotOperation(session.MoveSelectionToParty, "Moved to party.")));
+            }
+            if (!session.IsPartySelection || EditorSession.SupportsPartyManagement(sav)) editor.Children.Add(Button("Delete Pokémon…", ConfirmDeleteSelection));
+        }
         if (session.IsPartySelection) editor.Children.Add(new TextBlock { Text = "Party Pokémon: applying changes recalculates stats, restores HP and clears status.", TextWrapping = TextWrapping.Wrap });
         var legality = new TextBlock { TextWrapping = TextWrapping.Wrap }; editor.Children.Add(legality);
         try { legality.Text = new LegalityAnalysis(pk).Valid ? "✓ Legal according to Core" : "⚠ Core reports legality issues"; } catch { legality.Text = "Legality check unavailable for this entity."; }
@@ -279,7 +378,7 @@ public sealed partial class MainView : UserControl
         if(pk.Format>=3) AddNumber(ot,"SID (raw 16-bit)",pk.SID16,0,65535,(p,v)=>p.SID16=(ushort)v);
         ot.Children.Add(new TextBlock { Text = $"Displayed TID: {pk.DisplayTID} · Displayed SID: {pk.DisplaySID}\nRaw IDs are not the six-digit modern display IDs.", TextWrapping=TextWrapping.Wrap });
         foreach (var panel in new[] { main, met, stats, moves, ot }) panel.IsEnabled = session.CanEdit;
-        if (session.CanEdit) editor.Children.Add(Row(Button("Apply changes", () => { if (!pending) { status.Text = session.IsDraft && session.Save != null ? "No pending fields. Choose an empty box slot." : "No pending field changes."; return Task.CompletedTask; } var clone=pk.Clone(); foreach(var change in edits) change(clone); shinyEdit?.Invoke(clone); session.Apply(clone); RenderEditor(); RenderBoxes(); status.Text=session.IsDraft && session.Save != null ? "Draft changes applied. Choose an empty box slot." : "Applied in memory. Export a copy to save."; return Task.CompletedTask; }), Button("Revert fields", () => { RenderEditor(); status.Text="Fields reverted to last applied values."; return Task.CompletedTask; })));
+        if (session.CanEdit) editor.Children.Add(Row(Button("Apply changes", () => { if (!pending) { status.Text = session.IsDraft && session.Save != null ? "No pending fields. Choose a party or PC destination." : "No pending field changes."; return Task.CompletedTask; } var clone=pk.Clone(); foreach(var change in edits) change(clone); shinyEdit?.Invoke(clone); session.Apply(clone); RenderEditor(); RenderBoxes(); status.Text=session.IsDraft && session.Save != null ? "Draft changes applied. Choose a party or PC destination." : "Applied in memory. Export a copy to save."; return Task.CompletedTask; }), Button("Revert fields", () => { RenderEditor(); status.Text="Fields reverted to last applied values."; return Task.CompletedTask; })));
         editor.Children.Add(new TabControl { ItemsSource = new[] { new TabItem { Header="Main",Content=main,FontSize=14 },new TabItem {Header="Met",Content=met,FontSize=14},new TabItem {Header="Stats",Content=stats,FontSize=14},new TabItem {Header="Moves",Content=moves,FontSize=14},new TabItem {Header="OT",Content=ot,FontSize=14} } });
     }
     Task ConfirmDiscardDraft()

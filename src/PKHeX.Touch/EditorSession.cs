@@ -54,6 +54,94 @@ public sealed class EditorSession
         sav.SetBoxSlotAtIndex(copy, box, slot, EntityImportSettings.None);
         Changed = HasAppliedChanges = true; IsDraft = false; Select(box, slot);
     }
+    // Conventional contiguous parties only. Other games may use linked storage slots.
+    public static bool SupportsPartyManagement(SaveFile sav) => sav.HasParty && (sav.BlankPKM is PK3 or PK8 or PK9);
+    static void CheckParty(SaveFile sav)
+    {
+        if (!SupportsPartyManagement(sav)) throw new InvalidOperationException("Party management is not enabled for this save format yet.");
+        if (sav.PartyCount is < 0 or > 6) throw new InvalidDataException("Invalid party count.");
+        for (int i = 0; i < sav.PartyCount; i++)
+            if (sav.GetPartySlotAtIndex(i).Species == 0) throw new InvalidDataException("Party contains a gap; repair it before editing.");
+    }
+    public static void WritePartyPokemon(SaveFile sav, PKM pk, int slot, bool replace = false)
+    {
+        CheckParty(sav);
+        if (pk.GetType() != sav.BlankPKM.GetType() || pk.Species == 0 || !pk.Valid || pk.IsEgg)
+            throw new InvalidDataException("Unsupported or mismatched party Pokémon.");
+        if (slot < 0 || slot >= 6 || (replace ? slot >= sav.PartyCount : slot != sav.PartyCount))
+            throw new InvalidOperationException("Choose the next empty party slot, or explicitly confirm replacement.");
+        var copy = pk.Clone(); copy.ResetPartyStats(); copy.RefreshChecksum();
+        sav.SetPartySlotAtIndex(copy, slot, EntityImportSettings.None);
+    }
+    public void InsertDraftParty(int slot, bool replace = false)
+    {
+        var sav = Save ?? throw new InvalidOperationException("Open a save first.");
+        var pk = Entity ?? throw new InvalidOperationException("No draft selected.");
+        if (!IsDraft || !CanEdit) throw new InvalidOperationException("Select an editable draft first.");
+        ValidateEntityEVs(pk);
+        WritePartyPokemon(sav, pk, slot, replace);
+        Changed = HasAppliedChanges = true; IsDraft = false; SelectParty(slot);
+    }
+    public void MoveSelectionToParty()
+    {
+        var sav = Save ?? throw new InvalidOperationException("Open a save first.");
+        CheckParty(sav);
+        if (IsDraft || IsPartySelection || !CanEdit || Box < 0 || Slot < 0) throw new InvalidOperationException("Select an editable box Pokémon first.");
+        var pk = sav.GetBoxSlotAtIndex(Box, Slot); ValidateEntityEVs(pk);
+        int target = sav.PartyCount;
+        if (target >= 6) throw new InvalidOperationException("Party is full.");
+        WritePartyPokemon(sav, pk, target);
+        sav.SetBoxSlotAtIndex(sav.BlankPKM, Box, Slot, EntityImportSettings.None);
+        Changed = HasAppliedChanges = true; SelectParty(target);
+    }
+    void CheckPartyRemoval(SaveFile sav)
+    {
+        CheckParty(sav);
+        if (IsDraft || !IsPartySelection || !CanEdit || Slot < 0 || Slot >= sav.PartyCount)
+            throw new InvalidOperationException("Select an editable party Pokémon first.");
+        if (!Enumerable.Range(0, sav.PartyCount).Any(i => i != Slot && sav.GetPartySlotAtIndex(i) is { Species: > 0, IsEgg: false })) throw new InvalidOperationException("Keep at least one non-egg Pokémon in your party.");
+    }
+    public void MoveSelectionToBox(int preferredBox)
+    {
+        var sav = Save ?? throw new InvalidOperationException("Open a save first.");
+        CheckPartyRemoval(sav);
+        if (sav.BoxCount == 0) throw new InvalidOperationException("This save has no PC storage.");
+        preferredBox = Math.Clamp(preferredBox, 0, sav.BoxCount - 1);
+        for (int i = 0; i < sav.BoxCount; i++)
+        {
+            int box = (preferredBox + i) % sav.BoxCount;
+            for (int slot = 0; slot < sav.BoxSlotCount; slot++)
+            {
+                if (sav.GetBoxSlotAtIndex(box, slot).Species != 0) continue;
+                var pk = sav.GetPartySlotAtIndex(Slot); ValidateEntityEVs(pk);
+                sav.SetBoxSlotAtIndex(pk.Clone(), box, slot, EntityImportSettings.None);
+                sav.DeletePartySlot(Slot);
+                Changed = HasAppliedChanges = true; Select(box, slot); return;
+            }
+        }
+        throw new InvalidOperationException("No empty PC slots available.");
+    }
+    public void SwapPartySelection(int delta)
+    {
+        var sav = Save ?? throw new InvalidOperationException("Open a save first.");
+        CheckParty(sav);
+        if (IsDraft || !IsPartySelection || !CanEdit || Slot < 0 || Slot >= sav.PartyCount) throw new InvalidOperationException("Select a party Pokémon first.");
+        int target = Slot + delta;
+        if (Math.Abs(delta) != 1 || target < 0 || target >= sav.PartyCount) throw new InvalidOperationException("No adjacent party Pokémon in that direction.");
+        var a = sav.GetPartySlotAtIndex(Slot); var b = sav.GetPartySlotAtIndex(target);
+        sav.SetPartySlotAtIndex(b, Slot, EntityImportSettings.None);
+        sav.SetPartySlotAtIndex(a, target, EntityImportSettings.None);
+        Changed = HasAppliedChanges = true; SelectParty(target);
+    }
+    public void DeleteSelection()
+    {
+        var sav = Save ?? throw new InvalidOperationException("Open a save first.");
+        if (IsDraft || !CanEdit) throw new InvalidOperationException("Select an editable Pokémon first.");
+        if (IsPartySelection) { CheckPartyRemoval(sav); sav.DeletePartySlot(Slot); }
+        else { if (Box < 0 || Slot < 0) throw new InvalidOperationException("No box selected."); sav.SetBoxSlotAtIndex(sav.BlankPKM, Box, Slot, EntityImportSettings.None); }
+        Changed = HasAppliedChanges = true; Entity = null; Box = Slot = -1; IsPartySelection = false;
+    }
+
     public bool CanEdit => Entity is { Valid: true, IsEgg: false } pk && (pk.Format >= 6 || pk is PK3);
     private byte[] original = [];
     public static readonly string BackupDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "backups");

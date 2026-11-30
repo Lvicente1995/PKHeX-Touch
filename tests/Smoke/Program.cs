@@ -80,3 +80,29 @@ var gifts = DatabaseService.FindGifts(25);
 if (gifts.Length == 0 || gifts.Any(g => g.Species != 25 || !g.IsEntity || g.IsItem))
     throw new Exception("Pikachu gift search failed.");
 Console.WriteLine("Database encounter, gift search, legality report and draft round trip passed.");
+
+// Party API tests with synthetic data. Verify the same writes used by the editor.
+var partySave = BlankSaveFile.Get(GameVersion.E, "Test");
+var member = generated.Clone();
+var initialCount = partySave.PartyCount;
+if (initialCount != 0) throw new Exception("Expected a blank party fixture.");
+static void RejectSlot(Action action)
+{
+    try { action(); } catch (InvalidOperationException) { return; }
+    throw new Exception("Expected party slot rejection.");
+}
+RejectSlot(() => EditorSession.WritePartyPokemon(partySave, member, 1));
+if (partySave.PartyCount != 0) throw new Exception("Rejected gap changed party count.");
+EditorSession.WritePartyPokemon(partySave, member, 0);
+if (partySave.PartyCount != 1 || partySave.GetPartySlotAtIndex(0).Species != member.Species || !partySave.GetPartySlotAtIndex(0).Valid) throw new Exception("Party append failed.");
+RejectSlot(() => EditorSession.WritePartyPokemon(partySave, member, 0));
+for (int i = 1; i < 6; i++) EditorSession.WritePartyPokemon(partySave, member, i);
+RejectSlot(() => EditorSession.WritePartyPokemon(partySave, member, 6));
+if (partySave.PartyCount != 6) throw new Exception("Party capacity failed.");
+EditorSession.WritePartyPokemon(partySave, member, 2, true);
+if (partySave.PartyCount != 6) throw new Exception("Replacement changed party count.");
+partySave.DeletePartySlot(2);
+if (partySave.PartyCount != 5 || partySave.GetPartySlotAtIndex(5).Species != 0) throw new Exception("Party compact failed.");
+var earlyGifts = DatabaseService.FindGiftEncounters(25, 3);
+if (earlyGifts.Length == 0 || earlyGifts.Any(e => e.Species != 25)) throw new Exception("Gen III Pikachu gift search failed.");
+Console.WriteLine("Party append, gap/capacity protection, replacement, compaction and Gen III gift search passed.");

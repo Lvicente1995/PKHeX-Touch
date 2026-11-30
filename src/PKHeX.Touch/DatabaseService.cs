@@ -35,6 +35,24 @@ public static class DatabaseService
     public static MysteryGift[] FindGifts(ushort species) => EncounterEvent.GetAllEvents()
         .Where(g => g.Species == species && g.IsEntity && !g.IsItem).ToArray();
 
+    // Gen III distributions are encounter templates, not Wonder Cards.
+    public static IEncounterInfo[] FindGiftEncounters(ushort species, int generation)
+    {
+        var results = new List<IEncounterInfo>();
+        if ((generation == 0 || generation == 3) && species is > 0 and <= 386)
+        {
+            foreach (var version in new[] { GameVersion.E, GameVersion.R, GameVersion.S, GameVersion.FR, GameVersion.LG })
+            {
+                var probe = new PK3 { Species = species, Version = version, CurrentLevel = 100, MetLevel = 1 };
+                probe.SetGender(probe.GetSaneGender());
+                var chain = EncounterOrigin.GetOriginChain(probe, 3, EntityContext.Gen3);
+                results.AddRange(EncounterGenerator3.Instance.GetPossible(probe, chain, version, EncounterTypeGroup.Mystery).Where(e => e.Species == species));
+            }
+        }
+        if (generation != 3) results.AddRange(FindGifts(species).Where(g => generation == 0 || g.Generation == generation));
+        return results.Distinct().ToArray();
+    }
+
     public static PKM Generate(IEncounterInfo encounter, SaveFile trainer, bool shiny, int nature)
     {
         if (encounter.IsEgg) throw new InvalidOperationException("Egg generation is not supported in this preview.");

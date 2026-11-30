@@ -17,7 +17,7 @@ public sealed partial class MainView
     readonly ComboBox dbGame = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     readonly CheckBox dbShiny = new() { Content = "Request shiny when generating" };
     readonly ComboBox dbNature = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
-    readonly ComboBox dbGiftGen = new() { ItemsSource = new[] { "All gift generations", "4", "5", "6", "7", "8", "9" }, SelectedIndex = 0 };
+    readonly ComboBox dbGiftGen = new() { ItemsSource = new[] { "All gift generations", "3", "4", "5", "6", "7", "8", "9" }, SelectedIndex = 0 };
     readonly NumericUpDown dbMin = new() { Minimum = 1, Maximum = 100, Value = 1, FormatString = "0", Width = 120 };
     readonly NumericUpDown dbMax = new() { Minimum = 1, Maximum = 100, Value = 100, FormatString = "0", Width = 120 };
     Choice[] dbSpeciesOptions = [];
@@ -71,7 +71,7 @@ public sealed partial class MainView
         if (chosen == null) throw new InvalidOperationException("Choose a Pokémon species from the suggestions.");
         var game = (DbGame?)dbGame.SelectedItem ?? throw new InvalidOperationException("Select a game.");
         dbSearchGift = dbMode.SelectedIndex == 1;
-        var selectedGiftGen = dbGiftGen.SelectedIndex > 0 ? dbGiftGen.SelectedIndex + 3 : 0;
+        var selectedGiftGen = dbGiftGen.SelectedIndex > 0 ? dbGiftGen.SelectedIndex + 2 : 0;
         var min = (int)(dbMin.Value ?? 1); var max = (int)(dbMax.Value ?? 100);
         if (min > max) throw new InvalidOperationException("Minimum level cannot exceed maximum level.");
         var loaded = session.Save;
@@ -86,7 +86,7 @@ public sealed partial class MainView
         try
         {
             dbFound = await Task.Run(() => {
-                IEnumerable<IEncounterInfo> rows = isGift ? DatabaseService.FindGifts((ushort)chosen.Id).Where(g => selectedGiftGen == 0 || g.Generation == selectedGiftGen).Cast<IEncounterInfo>()
+                IEnumerable<IEncounterInfo> rows = isGift ? DatabaseService.FindGiftEncounters((ushort)chosen.Id, selectedGiftGen)
                     : DatabaseService.FindEncounters(trainer!, game.Version ?? trainer!.Version, (ushort)chosen.Id);
                 return rows.Where(e => e.LevelMin <= max && e.LevelMax >= min).ToArray();
             });
@@ -109,10 +109,10 @@ public sealed partial class MainView
             var row = new StackPanel { Spacing = 3 };
             var title = EditorSession.NameAt(GameInfo.Strings.specieslist, enc.Species);
             row.Children.Add(new TextBlock { Text = $"{title} • Lv. {enc.LevelMin}–{enc.LevelMax} • Form {enc.Form}", FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap });
-            var detail = enc is MysteryGift gift ? $"Gen {gift.Generation} • {gift.CardHeader}" : $"{GameName(enc.Version)} • {enc.GetType().Name}";
+            var detail = enc is MysteryGift gift ? $"Gen {gift.Generation} • {gift.CardHeader}" : $"{(dbSearchGift ? "Gen 3 event • " : "")}{GameName(enc.Version)} • {enc.GetType().Name}";
             row.Children.Add(new TextBlock { Text = detail + (enc.IsEgg ? " • Egg" : "") + (enc.IsShiny ? " • Shiny template" : ""), TextWrapping = TextWrapping.Wrap });
             var make = Button("Generate preview", () => GeneratePreview(enc));
-            make.IsEnabled = dbTrainer != null && !enc.IsEgg && (enc is not MysteryGift mg || mg.Context == dbTrainer.Context);
+            make.IsEnabled = dbTrainer != null && !enc.IsEgg && (!dbSearchGift || (enc is MysteryGift mg ? mg.Context == dbTrainer.Context : dbTrainer.Context == EntityContext.Gen3));
             row.Children.Add(make);
             dbResults.Children.Add(new Border { Background = Green, CornerRadius = new CornerRadius(6), Padding = new Thickness(6), Child = row });
         }
@@ -144,7 +144,7 @@ public sealed partial class MainView
                 if (!ReferenceEquals(dbSessionSave, session.Save)) throw new InvalidOperationException("The save session changed. Search again.");
                 if (pending) throw new InvalidOperationException("Apply or revert editor fields before loading a draft.");
                 session.AdoptDatabaseDraft(preview); RenderEditor(); RenderBoxes(); pages.SelectedIndex = 0;
-                dbPreview.Children.Clear(); status.Text = "Database Pokémon loaded as a draft. Export Pokémon or insert into an empty slot."; return Task.CompletedTask;
+                dbPreview.Children.Clear(); status.Text = "Database Pokémon loaded as a draft. Export Pokémon or choose a party or PC destination."; return Task.CompletedTask;
             });
             use.IsEnabled = analysis.Parsed && analysis.Valid && (preview.Format >= 6 || preview is PK3) && (session.Save == null || session.Save.BlankPKM.GetType() == preview.GetType());
             dbPreview.Children.Add(use);
