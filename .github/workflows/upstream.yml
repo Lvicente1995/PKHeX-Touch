@@ -1,0 +1,32 @@
+name: Check official PKHeX source updates
+on:
+  schedule:
+    - cron: '17 10 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check official stable release and propose upgrade
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          latest=$(gh api repos/kwsch/PKHeX/releases/latest --jq .tag_name)
+          [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          current=$(python3 -c 'import xml.etree.ElementTree as E; print(E.parse("Directory.Build.props").findtext(".//CoreVersion"))')
+          if ! python3 -c 'import sys; sys.exit(not (tuple(map(int,sys.argv[1].split(".")))>tuple(map(int,sys.argv[2].split(".")))))' "$latest" "$current"; then exit 0; fi
+          branch="automation/core-$latest"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then echo 'Update already proposed'; exit 0; fi
+          git switch -c "$branch"
+          sed -i "s|<CoreVersion>$current</CoreVersion>|<CoreVersion>$latest</CoreVersion>|" Directory.Build.props
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add Directory.Build.props
+          git commit -m "Update official PKHeX Core to $latest"
+          git push origin "$branch"
+          gh pr create --base "$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)" --head "$branch" --title "Update PKHeX Core to $latest" --body "Official source: https://github.com/kwsch/PKHeX/tree/$latest . Run Android build and on-device tests before merging; bot-created PRs may need a manual CI dispatch."
