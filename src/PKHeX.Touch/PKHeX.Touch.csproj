@@ -9,4 +9,9 @@
     <AssemblyMetadata Include="PortRelease" Value="$(PortVersion)" />
     <AssemblyMetadata Include="UpdateRepository" Value="$(UpdateRepository)" />
   </ItemGroup>
+  <!-- Use PNGs from the same official source checkout, not System.Drawing. -->
+  <ItemGroup Condition="'$(UseUpstreamSource)' == 'true'">
+    <EmbeddedResource Include="../../upstream/PKHeX.Drawing.PokeSprite/Resources/img/Big Pokemon Sprites/b_*.png" LogicalName="Sprites.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../upstream/PKHeX.Drawing.PokeSprite/Resources/img/Big Shiny Sprites/b_*.png" LogicalName="Sprites.%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

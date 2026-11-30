@@ -1,17 +1,17 @@
-# PKHeX Touch — v0.1.0 development preview
+# PKHeX Touch — v0.2.0 development preview
 
-Unofficial Android frontend for the official PKHeX.Core by Kaphotics and contributors. Not affiliated with Project Pokémon, Nintendo, or The Pokémon Company. GPL-3.0 licensed. Official upstream: https://github.com/kwsch/PKHeX ; pinned release: https://github.com/kwsch/PKHeX/tree/26.10.18 . No ROMs, Pokémon artwork, or proprietary game assets are bundled.
+Unofficial Android frontend for the official PKHeX.Core by Kaphotics and contributors. Not affiliated with Project Pokémon, Nintendo, or The Pokémon Company. GPL-3.0 licensed. Official upstream: https://github.com/kwsch/PKHeX ; pinned release: https://github.com/kwsch/PKHeX/tree/26.10.18 . No ROMs or save files are bundled. CI embeds sprite PNGs from the pinned upstream PKHeX.Drawing.PokeSprite checkout; see upstream README for asset credits and review redistribution rights before public binary distribution. The patch contains no sprite binaries.
 
-**Status:** source scaffold, not a verified APK. The authoring environment lacked .NET, Android SDK, network access for Git and an Android test device. No compilation or smoke tests were executed. Do not use on your only copy of a save. Build errors may need correcting against the pinned packages.
+**Status:** development source update, not a verified APK. The authoring environment lacked .NET, Android SDK, network access for Git and an Android test device. No compilation or smoke tests were executed. Do not use on your only copy of a save. Build errors may need correcting against the pinned packages.
 
 ## Start on GitHub (recommended)
 1. Create an empty public GitHub repository named `PKHeX-Touch` (or another name). Extract this archive and upload its contents including `.github/workflows/` at the repository root. Use `main` as the default branch. Git is recommended so hidden files are included.
-2. Open Actions > Android build > Run workflow. Leave `publish` unchecked. GitHub Actions clones the exact official Core source tag, runs the synthetic PK8 smoke test and builds an ARM64 APK.
+2. Open Actions > Android build > Run workflow. Leave `publish` unchecked. GitHub Actions clones the exact official Core source tag, runs the synthetic PK3/PK8/PK9 smoke tests and builds an ARM64 APK.
 3. If successful, open the workflow run and download `PKHeX-Touch-test-apk` under Artifacts. Extract the APK on your PC, copy to Android, and install with Android's permission for your chosen installer. Test builds use a runner debug signing key and are not suitable for long-term updates; uninstall may be required when moving to a release signing key. Export all work before uninstalling.
 4. Test with a duplicate `.pk8` file and duplicate game save. See `TESTING.md`. Report build errors and device logs before treating this as stable.
 
 ## Local build (Windows / Linux with .NET 10)
-Install .NET 10 SDK, JDK 17 and Android SDK. Set Android SDK/JDK paths as necessary. From the repository root:
+Install .NET 10 SDK, JDK 21 and Android SDK. Set Android SDK/JDK paths as necessary. From the repository root:
 
 ```sh
 dotnet workload install android
@@ -23,7 +23,7 @@ dotnet publish src/PKHeX.Android -c Release -p:UseUpstreamSource=true
 Without `UseUpstreamSource=true`, the project uses the official version-pinned NuGet package, not a third-party legality engine. CI intentionally builds from the official source. For public binary distribution, retain the port source and the exact corresponding upstream source with GPL notices; publish the source alongside the APK or provide compliant access to it.
 
 ## Design and current scope
-Avalonia 12 + .NET 10, Android 8+ (API 26), ARM64. Light blue/green classic-inspired UI; touch tabs, search fields, numeric steppers and box grid. Planned later: official-style sprites (with appropriate rights), landscape split layout, dark theme, species/form creation, party editing, encounter/met details, full legality report, batch/Showdown, inventory/trainer editors, complete generation-specific support. No promise of game support beyond what has been tested. Gen 1–5 editing deliberately blocked. Editing is limited to existing entities, not creation or cross-game conversions. Some fields have generation-specific quirks and may not round trip as expected; legality is diagnostic, not guaranteed.
+Avalonia 12 + .NET 10, Android 8+ (API 26), ARM64. v0.2 adds compact six-column 30-slot boxes, party navigation and editing, box names, offline base/form sprites with shiny fallback, a Met tab, modern gender selector, and standalone PK3/PK8/PK9 draft creation. Drafts are not legal encounter generators. Existing species changes, advanced form controls, PID-dependent Gen III nature/ability/gender/shiny changes and Gen I–II/IV–V edits remain disabled. Eggs and invalid entities are read-only. Party edits recalculate stats and restore HP/clear status. Gen III editing is experimental and intended for standard saves; ROM hacks may have incompatible formats and species/item mappings. No promise of compatibility with G1R Deluxe beyond the user's observed save recognition. Landscape split, complete legality reports, batch/Showdown, trainer/inventory and complete generation coverage remain future work.
 
 The file picker uses Android document access; no broad storage permission. Input bytes get a private backup before editing. Export uses a separate file name and reload/checksum checks for changed saves. The picker may create an empty file when a conflicting name is rejected, so always choose a distinct output file. Backups are private and removed on uninstall; export a backup if you need it outside the app. The editor stays in memory and does not yet persist a session across process death. Apply commits to memory; Export writes a copy; Discard session closes the current file (including applied changes). Use the backup export button in Updates to retrieve the newest backup.
 
