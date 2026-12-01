@@ -106,3 +106,35 @@ if (partySave.PartyCount != 5 || partySave.GetPartySlotAtIndex(5).Species != 0) 
 var earlyGifts = DatabaseService.FindGiftEncounters(25, 3);
 if (earlyGifts.Length == 0 || earlyGifts.Any(e => e.Species != 25)) throw new Exception("Gen III Pikachu gift search failed.");
 Console.WriteLine("Party append, gap/capacity protection, replacement, compaction and Gen III gift search passed.");
+
+
+// Save-search tests use real encoded/decoded Gen III name fields, not mocked strings.
+var searchFixture = generated.Clone();
+searchFixture.Nickname = "Sky"; searchFixture.IsNicknamed = true;
+searchFixture.OriginalTrainerName = "Abc"; searchFixture.RefreshChecksum();
+var searchBytes = new byte[searchFixture.SIZE_STORED]; searchFixture.WriteDecryptedDataStored(searchBytes);
+var searchEntity = EntityFormat.GetFromBytes(searchBytes, EntityContext.Gen3) ?? throw new Exception("Search fixture failed to parse.");
+if (!SaveSearch.Matches(searchEntity, " skY ", SaveSearchField.Nickname) || !SaveSearch.Matches(searchEntity, "ＳＫＹ", SaveSearchField.Nickname)
+    || !SaveSearch.Matches(searchEntity, "BC", SaveSearchField.OriginalTrainer) || !SaveSearch.Matches(searchEntity, "abc", SaveSearchField.Any)
+    || !SaveSearch.Matches(searchEntity, "rayquaza", SaveSearchField.Species) || !SaveSearch.Matches(searchEntity, "#384", SaveSearchField.Species)
+    || SaveSearch.Matches(searchEntity, "Sky", SaveSearchField.OriginalTrainer) || SaveSearch.Matches(searchEntity, "Abc", SaveSearchField.Nickname)
+    || SaveSearch.Matches(new PK3(), "", SaveSearchField.Any)) throw new Exception("Save name search regression.");
+Console.WriteLine("Save search: encoded names, partial/case/width matching, exact field selection passed.");
+
+// Use the official GameCube conversions to exercise the same strict helper used by event generation.
+var gba = (PK3)generated;
+foreach (var side in new PKM[] { gba.ConvertToCK3(), gba.ConvertToXK3() })
+{
+    var restored = DatabaseService.ConvertForSave(side, emerald);
+    if (restored is not PK3 || !restored.Valid || restored.Species != gba.Species || restored.PID != gba.PID
+        || restored.TID16 != gba.TID16 || restored.SID16 != gba.SID16)
+        throw new Exception("GameCube to GBA conversion lost identity.");
+}
+RejectSlot(() => DatabaseService.ConvertForSave(new PK8 { Species = 25 }, emerald, true));
+var swordContext = BlankSaveFile.Get(GameVersion.SW, "Test");
+RejectSlot(() => DatabaseService.ConvertForSave(gba, swordContext));
+var platinumContext = BlankSaveFile.Get(GameVersion.Pt, "Test");
+var migrated = DatabaseService.ConvertForSave(gba, platinumContext, true);
+if (migrated is not PK4 || migrated.Species != gba.Species || !migrated.Valid || migrated.PID != gba.PID)
+    throw new Exception("Forward conversion failed.");
+Console.WriteLine("Same-generation conversion and transfer policy passed.");

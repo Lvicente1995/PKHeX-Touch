@@ -16,6 +16,7 @@ public sealed partial class MainView
     readonly AutoCompleteBox dbSpecies = new() { MinimumPrefixLength = 1, FilterMode = AutoCompleteFilterMode.Contains, MinHeight = 42 };
     readonly ComboBox dbGame = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     readonly CheckBox dbShiny = new() { Content = "Request shiny when generating" };
+    readonly CheckBox dbForward = new() { Content = "Allow supported forward transfers (experimental)" };
     readonly ComboBox dbNature = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     readonly ComboBox dbGiftGen = new() { ItemsSource = new[] { "All gift generations", "3", "4", "5", "6", "7", "8", "9" }, SelectedIndex = 0 };
     readonly NumericUpDown dbMin = new() { Minimum = 1, Maximum = 100, Value = 1, FormatString = "0", Width = 120 };
@@ -43,6 +44,8 @@ public sealed partial class MainView
         var giftOptions = new StackPanel { Spacing = 4, IsVisible = false };
         Label(giftOptions,"Gift generation (browse only if incompatible)"); giftOptions.Children.Add(dbGiftGen); database.Children.Add(giftOptions);
         dbMode.SelectionChanged += (_,_) => { giftOptions.IsVisible = dbMode.SelectedIndex == 1; };
+        database.Children.Add(dbForward);
+        database.Children.Add(new TextBlock { Text = "Same-generation format conversions are automatic. Forward transfers use Core only; not every Pokémon can enter every game. Backward transfers are disabled.", TextWrapping = TextWrapping.Wrap });
         Label(database,"Encounter level range (overlap)"); database.Children.Add(Row(dbMin,dbMax));
         database.Children.Add(dbShiny); Label(database,"Requested nature"); database.Children.Add(dbNature);
         database.Children.Add(Button("Search database", SearchDatabase)); database.Children.Add(dbCount);
@@ -57,6 +60,7 @@ public sealed partial class MainView
         dbGame.SelectionChanged += (_,_) => FiltersChanged();
         dbMode.SelectionChanged += (_,_) => FiltersChanged();
         dbGiftGen.SelectionChanged += (_,_) => FiltersChanged();
+        dbForward.IsCheckedChanged += (_,_) => FiltersChanged();
         dbMin.ValueChanged += (_,_) => FiltersChanged();
         dbMax.ValueChanged += (_,_) => FiltersChanged();
         dbShiny.IsCheckedChanged += (_,_) => dbPreview.Children.Clear();
@@ -112,7 +116,11 @@ public sealed partial class MainView
             var detail = enc is MysteryGift gift ? $"Gen {gift.Generation} • {gift.CardHeader}" : $"{(dbSearchGift ? "Gen 3 event • " : "")}{GameName(enc.Version)} • {enc.GetType().Name}";
             row.Children.Add(new TextBlock { Text = detail + (enc.IsEgg ? " • Egg" : "") + (enc.IsShiny ? " • Shiny template" : ""), TextWrapping = TextWrapping.Wrap });
             var make = Button("Generate preview", () => GeneratePreview(enc));
-            make.IsEnabled = dbTrainer != null && !enc.IsEgg && (!dbSearchGift || (enc is MysteryGift mg ? mg.Context == dbTrainer.Context : dbTrainer.Context == EntityContext.Gen3));
+            // Incompatible rows remain browsable. The strict converter and legality
+            // gate decide whether a preview can be adopted, never the row alone.
+            make.IsEnabled = dbTrainer != null && !enc.IsEgg && (!dbSearchGift || (enc is MysteryGift mg
+                ? mg.Context == dbTrainer.Context || (dbForward.IsChecked == true && mg.Generation <= dbTrainer.BlankPKM.Format)
+                : dbTrainer.BlankPKM.Format == 3 || (dbForward.IsChecked == true && dbTrainer.BlankPKM.Format > 3)));
             row.Children.Add(make);
             dbResults.Children.Add(new Border { Background = Green, CornerRadius = new CornerRadius(6), Padding = new Thickness(6), Child = row });
         }
@@ -125,18 +133,19 @@ public sealed partial class MainView
         if (!ReferenceEquals(dbSessionSave, session.Save)) throw new InvalidOperationException("The save session changed. Search again.");
         if (dbResultRevision != dbFilterRevision) throw new InvalidOperationException("Filters changed. Search again.");
         bool shiny = dbShiny.IsChecked == true; int nature = dbNature.SelectedIndex - 1;
+        bool forward = dbForward.IsChecked == true;
         int revision = dbFilterRevision;
         dbCount.Text = "Generating with official encounter criteria…";
         try
         {
-            var preview = await Task.Run(() => DatabaseService.Generate(enc, trainer, shiny, nature));
+            var preview = await Task.Run(() => DatabaseService.Generate(enc, trainer, shiny, nature, forward));
             if (revision != dbFilterRevision || shiny != (dbShiny.IsChecked == true) || nature != dbNature.SelectedIndex - 1)
             { dbCount.Text = "Settings changed. Generate another preview."; return; }
             var analysis = new LegalityAnalysis(preview, trainer.Personal);
             dbCount.Text = "Preview ready above the result list.";
             dbPreview.Children.Add(new TextBlock { Text = $"{EditorSession.SpeciesName(preview)} • Lv. {preview.CurrentLevel} • {preview.Nature}{(preview.IsShiny ? " ★" : "")}", FontSize = 18, FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap });
             dbPreview.Children.Add(SpriteCatalog.View(preview, 88));
-            dbPreview.Children.Add(new TextBlock { Text = $"Origin: {GameName(preview.Version)} • Met location ID: {preview.MetLocation}\nOT: {preview.OriginalTrainerName} • TID: {preview.DisplayTID}\n{(analysis.Parsed && analysis.Valid ? "Core legality check passed" : "Core legality check did not pass — cannot use this preview in normal mode")}", TextWrapping = TextWrapping.Wrap });
+            dbPreview.Children.Add(new TextBlock { Text = $"Origin: {GameName(preview.Version)} • Format: {preview.GetType().Name} • Met location ID: {preview.MetLocation}\nOT: {preview.OriginalTrainerName} • TID: {preview.DisplayTID}\n{(analysis.Parsed && analysis.Valid ? "Core legality check passed" : "Core legality check did not pass — cannot use this preview in normal mode")}", TextWrapping = TextWrapping.Wrap });
             var report = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
             dbPreview.Children.Add(Button("Show / hide report", () => { report.IsVisible = !report.IsVisible; if (report.IsVisible) report.Text = DatabaseService.Report(preview, trainer); return Task.CompletedTask; }));
             dbPreview.Children.Add(report);

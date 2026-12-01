@@ -197,28 +197,32 @@ public sealed partial class MainView : UserControl
         if (pending || session.IsDraft) throw new InvalidOperationException("Finish the draft or apply/revert fields first.");
         var sav = session.Save ?? throw new InvalidOperationException("Open a save first.");
         var panel = new StackPanel { Spacing = 5 };
-        var query = new TextBox { Watermark = "Species, nickname or trainer" };
+        var query = new TextBox { Watermark = "Enter all or part of a name" };
+        var field = new ComboBox { ItemsSource = new[] { "Any name", "Species", "Nickname", "Original trainer (OT)" }, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         var shiny = new CheckBox { Content = "Shiny only" };
         var results = new StackPanel { Spacing = 3 };
         var summary = new TextBlock { TextWrapping = TextWrapping.Wrap };
         panel.Children.Add(new TextBlock { Text = "Search all boxes and party", FontWeight = FontWeight.Bold });
-        panel.Children.Add(query); panel.Children.Add(shiny);
+        Label(panel, "Search field"); panel.Children.Add(field); panel.Children.Add(query); panel.Children.Add(shiny);
+        panel.Children.Add(new TextBlock { Text = "OT means the Pokémon’s own original trainer, not necessarily the current save’s trainer. Clear Shiny only to include non-shiny Pokémon.", TextWrapping = TextWrapping.Wrap });
         panel.Children.Add(Row(Button("Search", () => {
             if (pending || session.IsDraft || !ReferenceEquals(sav, session.Save)) throw new InvalidOperationException("Session changed. Open search again.");
             var text = (query.Text ?? "").Trim();
             results.Children.Clear(); int count = 0;
             void Add(PKM pk, int box, int slot)
             {
-                if (pk.Species == 0 || (shiny.IsChecked == true && !pk.IsShiny)) return;
+                if (!SaveSearch.Matches(pk, text, (SaveSearchField)Math.Max(0, field.SelectedIndex), shiny.IsChecked == true)) return;
                 var name = EditorSession.SpeciesName(pk);
-                if (!name.Contains(text, StringComparison.OrdinalIgnoreCase) && !pk.Nickname.Contains(text, StringComparison.OrdinalIgnoreCase) && !pk.OriginalTrainerName.Contains(text, StringComparison.OrdinalIgnoreCase)) return;
                 count++; if (count > 100) return;
                 var location = box < 0 ? $"Party {slot+1}" : $"Box {box+1}, slot {slot+1}";
-                results.Children.Add(Button($"{name} • Lv. {pk.CurrentLevel} • {location}", () => {
+                var match = Button($"{name} • Lv. {pk.CurrentLevel} • {location}", () => {
                     if (pending || session.IsDraft || !ReferenceEquals(sav, session.Save)) throw new InvalidOperationException("Session changed. Search again.");
                     if (box < 0) session.SelectParty(slot); else { currentBox = box; session.Select(box, slot); }
                     RenderEditor(); RenderBoxes(); pages.SelectedIndex = 0; status.Text = $"Selected {location}."; return Task.CompletedTask;
-                }));
+                });
+                match.Content = new TextBlock { Text = $"{name} • Lv. {pk.CurrentLevel} • {location}\nNickname: {pk.Nickname}\nOT: {pk.OriginalTrainerName}{(pk.IsShiny ? " • ★" : "")}", TextWrapping = TextWrapping.Wrap };
+                match.HorizontalAlignment = HorizontalAlignment.Stretch;
+                results.Children.Add(match);
             }
             if (sav.HasParty) for (int i = 0; i < Math.Clamp(sav.PartyCount,0,6); i++) Add(sav.GetPartySlotAtIndex(i), -1, i);
             for (int box = 0; box < sav.BoxCount; box++) for (int slot = 0; slot < sav.BoxSlotCount; slot++) Add(sav.GetBoxSlotAtIndex(box,slot),box,slot);
