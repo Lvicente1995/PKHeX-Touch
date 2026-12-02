@@ -224,3 +224,22 @@ Reject(()=>EditorSession.PrepareBoxMove(boxTest,0,0,0,0));
 Reject(()=>EditorSession.PrepareBoxMove(boxTest,0,0,boxTest.BoxCount,0));
 
 Console.WriteLine("Box move, swap, invalid destination and source preservation passed.");
+
+// v0.3.5 drag engine regression: reuse serialized Emerald fixture above.
+var dragTest = boxTest.Clone();
+EditorSession.WritePartyPokemon(dragTest, boxA, 0);
+EditorSession.WritePartyPokemon(dragTest, boxB, 1);
+var dragOut = EditorSession.PrepareDrag(dragTest,-1,0,0,3);
+if (dragTest.PartyCount != 2 || dragTest.GetBoxSlotAtIndex(0,3).Species != 0 || dragOut.PartyCount != 1 || dragOut.GetBoxSlotAtIndex(0,3).Species != boxA.Species) throw new Exception("Drag deposit mutated source or lost Pokémon.");
+var dragBack = EditorSession.PrepareDrag(dragOut,0,3,-1,1);
+if (dragBack.PartyCount != 2 || dragBack.GetPartySlotAtIndex(1).Species != boxA.Species || dragBack.GetBoxSlotAtIndex(0,3).Species != 0) throw new Exception("Drag withdrawal failed.");
+var dragSwap = EditorSession.PrepareDrag(dragBack,-1,1,0,1);
+if (dragSwap.GetPartySlotAtIndex(1).Species != boxB.Species || dragSwap.GetBoxSlotAtIndex(0,1).Species != boxA.Species || dragBack.GetPartySlotAtIndex(1).Species != boxA.Species) throw new Exception("Drag party/PC swap failed.");
+Reject(()=>EditorSession.PrepareDrag(dragOut,-1,0,0,4));
+Reject(()=>EditorSession.PrepareDrag(dragTest,0,0,-1,4));
+Console.WriteLine("Drag PC/party transactional moves, swaps and safety checks passed.");
+
+// Generator must reject malformed sets before searching; do not treat a failed search as a legal result.
+Reject(()=>ShowdownGenerator.Generate(swordContext,"Grookey\nEVs: 252 Atk / 252 Def / 252 Spe"));
+Reject(()=>ShowdownGenerator.Generate(swordContext,"Not a Pokemon\nLevel: 1"));
+Console.WriteLine("Showdown generator invalid input checks passed. Test exact legal encounter generation on device.");
