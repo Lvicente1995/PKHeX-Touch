@@ -32,8 +32,8 @@ public sealed partial class MainView
         });
         apply.IsEnabled = false;
         text.TextChanged += (_,_) => { preview=null; apply.IsEnabled=false; result.Text=""; };
-        panel.Children.Add(new TextBlock { Text = "Showdown single-set import • PK8/PK9 base forms", FontWeight = FontWeight.Bold });
-        panel.Children.Add(new TextBlock { Text = "Use a matching Pokémon or create a matching draft first. The set changes battle data, not encounter/OT metadata or HOME tracker. Unspecified fields are retained except held item (none if omitted). In an EV or IV line, omitted stats default to 0 or 31 respectively. A move list replaces all four moves. Unsupported lines such as Tera Type are rejected. Legality is not guaranteed.", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = "Showdown single-set import • PK3/PK8/PK9 base forms", FontWeight = FontWeight.Bold });
+        panel.Children.Add(new TextBlock { Text = "Use a matching Pokémon or create a matching draft first. The set changes battle data, not encounter/OT metadata or HOME tracker. Unspecified fields are retained except held item (none if omitted). In an EV or IV line, omitted stats default to 0 or 31 respectively. A move list replaces all four moves. Unsupported lines such as Tera Type are rejected. Gen III PID-linked fields and IVs must match the existing Pokémon; use Generate Legal Pokémon to generate different values. Legality is not guaranteed.", TextWrapping = TextWrapping.Wrap });
         panel.Children.Add(text);
         panel.Children.Add(Row(Button("Preview set", () => {
             preview=null; apply.IsEnabled=false;

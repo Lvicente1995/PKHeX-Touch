@@ -5,10 +5,10 @@ namespace PKHeX.Touch;
 // Bounded, native-game-only search. Never creates a HOME tracker or suppresses a check.
 public static class ShowdownGenerator
 {
-    public static bool Supported(SaveFile sav) => sav.BlankPKM is PK8 or PK9;
+    public static bool Supported(SaveFile sav) => sav.BlankPKM is PK8 or PK9 || sav is SAV3E;
     public static PKM Generate(SaveFile sav, string text)
     {
-        if (!Supported(sav)) throw new InvalidOperationException("Open a Sword/Shield or Scarlet/Violet save first.");
+        if (!Supported(sav)) throw new InvalidOperationException("Open an Emerald, Sword/Shield or Scarlet/Violet save first.");
         if (text.Length > 8192) throw new InvalidDataException("Paste one set (8192 characters maximum).");
         string header = text.Replace("\r", "").Split('\n').FirstOrDefault(x => !string.IsNullOrWhiteSpace(x))?.Split('@')[0].Trim() ?? "";
         header = Regex.Replace(header, @"\s+\([MF]\)$", "", RegexOptions.IgnoreCase);
@@ -21,6 +21,7 @@ public static class ShowdownGenerator
         probe.SetGender(probe.GetSaneGender()); probe.CurrentLevel = 100;
         probe.ClearNickname();
         // Reuse strict parser for validation; this probe is NEVER inserted or returned.
+        if (probe is PK3 gen3) return Gen3ShowdownGenerator.Generate(sav, gen3, text);
         var requested = ShowdownText.Import(probe, text);
         var lines = text.Replace("\r", "").Split('\n').Select(x => x.Trim()).ToArray();
         bool Has(string key) => lines.Any(x => x.StartsWith(key + ":", StringComparison.OrdinalIgnoreCase));

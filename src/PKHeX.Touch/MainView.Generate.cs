@@ -7,8 +7,8 @@ public sealed partial class MainView
     Task ShowGenerateSet()
     {
         if (pending || session.IsDraft) throw new InvalidOperationException("Apply or revert fields and finish the existing draft first.");
-        var sav = session.Save ?? throw new InvalidOperationException("Open a Sword/Shield or Scarlet/Violet save first.");
-        if (!ShowdownGenerator.Supported(sav)) throw new InvalidOperationException("Native generation currently supports PK8/PK9 only.");
+        var sav = session.Save ?? throw new InvalidOperationException("Open an Emerald, Sword/Shield or Scarlet/Violet save first.");
+        if (!ShowdownGenerator.Supported(sav)) throw new InvalidOperationException("Native generation currently supports Emerald, Sword/Shield and Scarlet/Violet.");
         var selected = session.Entity;
         var panel = new StackPanel { Spacing = 6 };
         var input = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 160, Watermark = "Paste one Showdown set" };
@@ -23,7 +23,7 @@ public sealed partial class MainView
         use.IsEnabled = false;
         input.TextChanged += (_,_) => { candidate = null; use.IsEnabled = false; report.Text = ""; };
         panel.Children.Add(new TextBlock { Text = "Generate Legal Pokémon", FontWeight = FontWeight.Bold });
-        panel.Children.Add(new TextBlock { Text = "Search native encounters and hatched eggs in the loaded game. Only passing Core results are offered. No HOME transfers, team import or alternate forms in this preview. Local legality is not online verification.", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = "Search native encounters and hatched eggs in the loaded game. Only passing Core results are offered. Emerald: breeding, static and limited wild encounters; correlated IVs are never overwritten. No transfers, teams or alternate forms. Local legality is not online verification.", TextWrapping = TextWrapping.Wrap });
         panel.Children.Add(input);
         panel.Children.Add(Row(Button("Generate preview", async () => {
             if (!Current()) throw new InvalidOperationException("Session changed. Open generator again.");
