@@ -22,7 +22,7 @@ public sealed partial class MainView
         });
         use.IsEnabled = false;
         input.TextChanged += (_,_) => { candidate = null; use.IsEnabled = false; report.Text = ""; };
-        panel.Children.Add(new TextBlock { Text = "Generate from Showdown", FontWeight = FontWeight.Bold });
+        panel.Children.Add(new TextBlock { Text = "Generate Legal Pokémon", FontWeight = FontWeight.Bold });
         panel.Children.Add(new TextBlock { Text = "Search native encounters and hatched eggs in the loaded game. Only passing Core results are offered. No HOME transfers, team import or alternate forms in this preview. Local legality is not online verification.", TextWrapping = TextWrapping.Wrap });
         panel.Children.Add(input);
         panel.Children.Add(Row(Button("Generate preview", async () => {

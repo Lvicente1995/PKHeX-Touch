@@ -34,7 +34,7 @@ public sealed partial class MainView : UserControl
     {
         var heading = new TextBlock { Text = "PKHeX Touch", FontSize = 20, FontWeight = FontWeight.Bold, Foreground = Ink };
         var header = new StackPanel { Spacing = 2, Children = { heading, new TextBlock { Text = $"Unofficial Android port • Core {UpdateService.CoreRelease}", FontSize = 12 },
-            Row(Button("Open", Open), Button("New Pokémon", NewPokemon), Button("Export save", Export)), Row(Button("Export PK", ExportPokemon), Button("Close", CloseSession), Button("Generate from Showdown", ShowGenerateSet)) } };
+            Row(Button("Open", Open), Button("New Pokémon", NewPokemon), Button("Export save", Export)), Row(Button("Export PK", ExportPokemon), Button("Close", CloseSession), Button("Generate Legal Pokémon", ShowGenerateSet)) } };
         var settings = new StackPanel { Spacing = 12, Margin = new Thickness(8), Children = { new TextBlock { Text = $"App {UpdateService.PortRelease} / Core {UpdateService.CoreRelease}" }, update,
             Button("Check for updates", CheckUpdates), official, download,
             new TextBlock { Text = "Updates use the official Core release. Android builds require a configured signed release channel. Downloads open in your browser; Android verifies the package signature.", TextWrapping = TextWrapping.Wrap },
@@ -47,7 +47,7 @@ public sealed partial class MainView : UserControl
         DockPanel.SetDock(top, Dock.Top); root.Children.Add(top);
         var bottom = new Border { Padding = new Thickness(8), Child = status, Background = Green, CornerRadius = new CornerRadius(6) };
         DockPanel.SetDock(bottom, Dock.Bottom); root.Children.Add(bottom); root.Children.Add(pages);
-        Content = root; InitDrag(); RenderEditor(); RenderBoxes(); BuildDatabase();
+        Content = new Grid { Children = { root, dragOverlay } }; InitDrag(); RenderEditor(); RenderBoxes(); BuildDatabase();
         AttachedToVisualTree += async (_, _) => { if (!checkedOnce) { checkedOnce = true; await CheckUpdates(); } };
     }
     static ScrollViewer Scroll(Control c) => new() { Content = c, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -145,14 +145,14 @@ public sealed partial class MainView : UserControl
         renderingBoxes = true;
         try
         {
-            ClearHighlight(); dragSlots.Clear(); dragArrows.Clear();
+            BeforeRenderDragBoxes();
             boxes.Children.Clear(); boxes.Margin = new Thickness(2, 8);
             var sav = session.Save;
             if (sav == null) { boxes.Children.Add(new TextBlock { Text = "Open a save file to view PC boxes and party." }); return; }
             boxes.Children.Add(new TextBlock { Text = $"Pokémon {GameName(sav.Version)}", FontSize = 19, FontWeight = FontWeight.Bold });
             if (session.IsDraft) boxes.Children.Add(new TextBlock { Text = "Draft ready: tap the next empty party slot or an empty PC slot. Occupied PC slots are protected; party replacement requires confirmation.", TextWrapping = TextWrapping.Wrap });
             else boxes.Children.Add(Row(Button("Import Pokémon", ImportPokemon), Button("Search save", ShowSaveSearch)));
-            AddDragToggle(sav);
+            AddDragHelp(sav);
             if (sav.HasParty)
             {
                 int count = Math.Clamp(sav.PartyCount, 0, 6);
