@@ -54,7 +54,10 @@ jobs:
               if 'var boxTest = new SAV3E(boxTestData)' not in s or 'Box move, swap, invalid destination and source preservation passed.' not in s or 'var dragTest' in s: raise ValueError('Expected fixed v0.3.4 smoke fixture.')
               changes[path]=s.rstrip()+'\n'+TESTS
               for name,data in NEW_FILES.items():
-                  if (root/name).exists(): raise ValueError('Already exists: '+name)
+                  if (root/name).exists():
+                      if name in ('V0.3.5-TESTING.md', 'SIGNING-SETUP.md'):
+                          continue
+                      raise ValueError('Already exists: '+name)
                   changes[name]=data
               return changes
 
