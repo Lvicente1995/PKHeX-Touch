@@ -34,7 +34,7 @@ public sealed partial class MainView : UserControl
     {
         var heading = new TextBlock { Text = "PKHeX Touch", FontSize = 20, FontWeight = FontWeight.Bold, Foreground = Ink };
         var header = new StackPanel { Spacing = 2, Children = { heading, new TextBlock { Text = $"Unofficial Android port • Core {UpdateService.CoreRelease}", FontSize = 12 },
-            Row(Button("Open", Open), Button("New Pokémon", NewPokemon), Button("Export save", Export)), Row(Button("Export PK", ExportPokemon), Button("Close", CloseSession)) } };
+            Row(Button("Open", Open), Button("New Pokémon", NewPokemon), Button("Export save", Export)), Row(Button("Export PK", ExportPokemon), Button("Close", CloseSession), Button("Generate from Showdown", ShowGenerateSet)) } };
         var settings = new StackPanel { Spacing = 12, Margin = new Thickness(8), Children = { new TextBlock { Text = $"App {UpdateService.PortRelease} / Core {UpdateService.CoreRelease}" }, update,
             Button("Check for updates", CheckUpdates), official, download,
             new TextBlock { Text = "Updates use the official Core release. Android builds require a configured signed release channel. Downloads open in your browser; Android verifies the package signature.", TextWrapping = TextWrapping.Wrap },
@@ -47,7 +47,7 @@ public sealed partial class MainView : UserControl
         DockPanel.SetDock(top, Dock.Top); root.Children.Add(top);
         var bottom = new Border { Padding = new Thickness(8), Child = status, Background = Green, CornerRadius = new CornerRadius(6) };
         DockPanel.SetDock(bottom, Dock.Bottom); root.Children.Add(bottom); root.Children.Add(pages);
-        Content = root; RenderEditor(); RenderBoxes(); BuildDatabase();
+        Content = root; InitDrag(); RenderEditor(); RenderBoxes(); BuildDatabase();
         AttachedToVisualTree += async (_, _) => { if (!checkedOnce) { checkedOnce = true; await CheckUpdates(); } };
     }
     static ScrollViewer Scroll(Control c) => new() { Content = c, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -145,12 +145,14 @@ public sealed partial class MainView : UserControl
         renderingBoxes = true;
         try
         {
+            ClearHighlight(); dragSlots.Clear(); dragArrows.Clear();
             boxes.Children.Clear(); boxes.Margin = new Thickness(2, 8);
             var sav = session.Save;
             if (sav == null) { boxes.Children.Add(new TextBlock { Text = "Open a save file to view PC boxes and party." }); return; }
             boxes.Children.Add(new TextBlock { Text = $"Pokémon {GameName(sav.Version)}", FontSize = 19, FontWeight = FontWeight.Bold });
             if (session.IsDraft) boxes.Children.Add(new TextBlock { Text = "Draft ready: tap the next empty party slot or an empty PC slot. Occupied PC slots are protected; party replacement requires confirmation.", TextWrapping = TextWrapping.Wrap });
             else boxes.Children.Add(Row(Button("Import Pokémon", ImportPokemon), Button("Search save", ShowSaveSearch)));
+            AddDragToggle(sav);
             if (sav.HasParty)
             {
                 int count = Math.Clamp(sav.PartyCount, 0, 6);
@@ -169,7 +171,7 @@ public sealed partial class MainView : UserControl
                         replace.Content = new StackPanel { Children = { SpriteCatalog.View(pk!, 46), new TextBlock { Text = $"{slot+1}", HorizontalAlignment = HorizontalAlignment.Center } } };
                         party.Children.Add(replace);
                     }
-                    else party.Children.Add(SlotButton(pk, slot, () => { if (placing) { session.InsertDraftParty(slot); status.Text = "Added to party. Export save to keep it."; } else session.SelectParty(slot); }, placing));
+                    else party.Children.Add(DragSlot(SlotButton(pk, slot, () => { if (placing) { session.InsertDraftParty(slot); status.Text = "Added to party. Export save to keep it."; } else session.SelectParty(slot); }, placing), pk, -1, slot));
                 }
                 boxes.Children.Add(party);
             }
@@ -178,13 +180,13 @@ public sealed partial class MainView : UserControl
                 currentBox = Math.Clamp(currentBox, 0, sav.BoxCount - 1);
                 var selector = new ComboBox { ItemsSource = Enumerable.Range(0, sav.BoxCount).Select(i => $"{i+1}/{sav.BoxCount} · {(sav is IBoxDetailName named ? named.GetBoxName(i) : $"Box {i+1}")}").ToArray(), SelectedIndex = currentBox, MinWidth = 125 };
                 selector.SelectionChanged += (_, _) => { if (renderingBoxes || selector.SelectedIndex < 0 || selector.SelectedIndex == currentBox) return; currentBox = selector.SelectedIndex; RenderBoxes(); };
-                boxes.Children.Add(Row(Button("‹", () => Navigate(-1)), selector, Button("›", () => Navigate(1))));
+                boxes.Children.Add(Row(DragArrow(Button("‹", () => Navigate(-1)), -1), selector, DragArrow(Button("›", () => Navigate(1)), 1)));
                 var grid = new UniformGrid { Columns = sav.BoxSlotCount == 30 ? 6 : 5, Background = Green };
                 for (int i = 0; i < sav.BoxSlotCount; i++)
                 {
                     int slot = i; var pk = sav.GetBoxSlotAtIndex(currentBox, slot);
                     bool placing = session.IsDraft && pk.Species == 0;
-                    grid.Children.Add(SlotButton(pk, slot, () => { if (placing) { session.InsertDraft(currentBox, slot); status.Text = "Draft inserted in memory. Export save to keep it."; } else session.Select(currentBox, slot); }, placing));
+                    grid.Children.Add(DragSlot(SlotButton(pk, slot, () => { if (placing) { session.InsertDraft(currentBox, slot); status.Text = "Draft inserted in memory. Export save to keep it."; } else session.Select(currentBox, slot); }, placing), pk, currentBox, slot));
                 }
                 boxes.Children.Add(grid);
             }
