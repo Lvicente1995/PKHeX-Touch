@@ -9,7 +9,7 @@ public sealed partial class MainView
     {
         if (ShowdownText.Supported(pk))
         {
-            editor.Children.Add(Row(Button("Paste Showdown", ShowShowdownImport), Button("Copy Showdown", () => {
+            editor.Children.Add(Row(Button("Apply Showdown Attributes", ShowShowdownImport), Button("Copy Showdown Set", () => {
                 if (pending) throw new InvalidOperationException("Apply or revert pending changes first.");
                 return CopyText(ShowdownText.Export(pk));
             })));

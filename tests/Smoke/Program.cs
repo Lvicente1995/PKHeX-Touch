@@ -243,3 +243,18 @@ Console.WriteLine("Drag PC/party transactional moves, swaps and safety checks pa
 Reject(()=>ShowdownGenerator.Generate(swordContext,"Grookey\nEVs: 252 Atk / 252 Def / 252 Spe"));
 Reject(()=>ShowdownGenerator.Generate(swordContext,"Not a Pokemon\nLevel: 1"));
 Console.WriteLine("Showdown generator invalid input checks passed. Test exact legal encounter generation on device.");
+
+// v0.3.6: exercise the destination coordinates used by hold-to-drag.
+var holdAcross = EditorSession.PrepareDrag(dragTest,0,0,1,5);
+if (holdAcross.GetBoxSlotAtIndex(0,0).Species != 0 || holdAcross.GetBoxSlotAtIndex(1,5).Species != boxA.Species || dragTest.GetBoxSlotAtIndex(0,0).Species != boxA.Species)
+    throw new Exception("Cross-box drag lost data or changed source.");
+var holdSwapBack = EditorSession.PrepareDrag(holdAcross,1,5,0,1);
+if (holdSwapBack.GetBoxSlotAtIndex(0,1).Species != boxA.Species || holdSwapBack.GetBoxSlotAtIndex(1,5).Species != boxB.Species || holdAcross.GetBoxSlotAtIndex(0,1).Species != boxB.Species)
+    throw new Exception("Cross-box swap failed.");
+var holdPartySwap = EditorSession.PrepareDrag(dragTest,0,0,-1,1);
+if (holdPartySwap.PartyCount != 2 || holdPartySwap.GetPartySlotAtIndex(1).Species != boxA.Species || holdPartySwap.GetBoxSlotAtIndex(0,0).Species != boxB.Species || dragTest.GetPartySlotAtIndex(1).Species != boxB.Species)
+    throw new Exception("PC to occupied party swap failed.");
+var holdPartyReturn = EditorSession.PrepareDrag(holdPartySwap,-1,1,0,0);
+if (holdPartyReturn.PartyCount != 2 || holdPartyReturn.GetPartySlotAtIndex(1).Species != boxB.Species || holdPartyReturn.GetBoxSlotAtIndex(0,0).Species != boxA.Species)
+    throw new Exception("Party to occupied PC swap failed.");
+Console.WriteLine("Hold-to-drag cross-box and bidirectional party/PC engine checks passed.");
