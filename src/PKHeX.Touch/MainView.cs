@@ -165,8 +165,8 @@ public sealed partial class MainView : UserControl
                     if (placing && slot < count)
                     {
                         var replace = Button("", () => ConfirmPartyReplace(slot));
-                        replace.HorizontalAlignment = HorizontalAlignment.Stretch; replace.MinWidth = 0; replace.Padding = new Thickness(0,2); replace.Margin = new Thickness(1);
-                        replace.Content = new StackPanel { Children = { SpriteCatalog.View(pk!, 44), new TextBlock { Text = $"{slot+1}", HorizontalAlignment = HorizontalAlignment.Center } } };
+                        replace.HorizontalAlignment = HorizontalAlignment.Stretch; replace.MinWidth = 0; replace.Height = 64; replace.VerticalAlignment = VerticalAlignment.Stretch; replace.Padding = new Thickness(0,2); replace.Margin = new Thickness(1);
+                        replace.Content = new StackPanel { Children = { SpriteCatalog.View(pk!, 46), new TextBlock { Text = $"{slot+1}", HorizontalAlignment = HorizontalAlignment.Center } } };
                         party.Children.Add(replace);
                     }
                     else party.Children.Add(SlotButton(pk, slot, () => { if (placing) { session.InsertDraftParty(slot); status.Text = "Added to party. Export save to keep it."; } else session.SelectParty(slot); }, placing));
@@ -271,9 +271,10 @@ public sealed partial class MainView : UserControl
         bool occupied = pk is { Species: > 0 };
         var b = Button("", () => { if (pending) throw new InvalidOperationException("Apply or revert pending changes first."); select(); RenderEditor(); RenderBoxes(); pages.SelectedIndex = 0; return Task.CompletedTask; });
         b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Center;
-        b.Padding = new Thickness(0, 2); b.MinWidth = 0; b.MinHeight = 52; b.Margin = new Thickness(1); b.IsEnabled = placing || (occupied && !session.IsDraft);
+        b.Padding = new Thickness(0, 2); b.MinWidth = 0; b.MinHeight = 0; b.Height = 64; b.VerticalAlignment = VerticalAlignment.Stretch; b.Margin = new Thickness(1); b.IsEnabled = placing || (occupied && !session.IsDraft);
         var content = new StackPanel { Spacing = 0, HorizontalAlignment = HorizontalAlignment.Center };
-        if (occupied) content.Children.Add(SpriteCatalog.View(pk!, 44));
+        if (occupied) content.Children.Add(SpriteCatalog.View(pk!, 46));
+        else content.Children.Add(new Border { Height = 46 });
         content.Children.Add(new TextBlock { Text = occupied ? $"{slot+1}{(pk!.IsShiny ? "★" : "")}" : $"{slot+1}", FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center });
         if (occupied) ToolTip.SetTip(b, $"{EditorSession.SpeciesName(pk!)} • Lv. {pk!.CurrentLevel}");
         b.Content = content; return b;
@@ -285,7 +286,7 @@ public sealed partial class MainView : UserControl
         var pk = session.Entity;
         if (pk == null) { editor.Children.Add(new TextBlock { Text = "No Pokémon selected. Open a Pokémon file or select an occupied box slot.", TextWrapping = TextWrapping.Wrap }); return; }
         var title = new TextBlock { Text = $"{EditorSession.SpeciesName(pk)}{(pk.IsShiny ? " ★" : "")} · {pk.Extension.ToUpperInvariant()}", FontSize = 22, FontWeight = FontWeight.Bold };
-        editor.Children.Add(Row(SpriteCatalog.View(pk, 88), title));
+        editor.Children.Add(Row(SpriteCatalog.View(pk, 104), title));
         if (session.IsDraft)
         {
             editor.Children.Add(new TextBlock { Text = session.Save == null ? "Standalone draft — legality is not guaranteed." : "Draft — apply fields, then select a party or PC destination.", TextWrapping = TextWrapping.Wrap });
@@ -319,6 +320,7 @@ public sealed partial class MainView : UserControl
         }));
         editor.Children.Add(report);
         editor.Children.Add(Button("Copy legality report", () => { if (pending) throw new InvalidOperationException("Apply or revert fields first."); return CopyText(DatabaseService.Report(pk, session.Save)); }));
+        AddV034Tools(pk);
         var main = new StackPanel { Spacing = 8 }; var met = new StackPanel { Spacing = 8 }; var stats = new StackPanel { Spacing = 8 }; var moves = new StackPanel { Spacing = 8 }; var ot = new StackPanel { Spacing = 8 };
         main.Children.Add(new TextBlock { Text = $"Species: {EditorSession.SpeciesName(pk)} • Gender: {new[] { "Male", "Female", "Genderless" }[Math.Min(2, (int)pk.Gender)]}" });
         if (!session.CanEdit) editor.Children.Add(new TextBlock { Text = "Read-only: unsupported format, egg, or invalid data.", TextWrapping = TextWrapping.Wrap });

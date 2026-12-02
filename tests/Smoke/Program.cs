@@ -156,3 +156,32 @@ var migrated = DatabaseService.ConvertForSave(gba, platinumContext, true);
 if (migrated is not PK4 || migrated.Species != gba.Species || !migrated.Valid || migrated.PID != gba.PID)
     throw new Exception("Forward conversion failed.");
 Console.WriteLine("Same-generation conversion and transfer policy passed.");
+
+// Showdown preview is transactional; no user files or authentic HOME records are used.
+var sdSession = new EditorSession(); sdSession.CreateDraft(8,810);
+var sdSource = sdSession.Entity!;
+var sdBefore = sdSession.ExportEntity();
+var sd = ShowdownText.Import(sdSource,"Grookey @ Master Ball\nAbility: Grassy Surge\nLevel: 50\nAdamant Nature\nEVs: 252 Atk / 252 Spe / 4 HP\nIVs: 0 SpA\n- Scratch");
+if (sd.HeldItem != 1 || sd.CurrentLevel != 50 || sd.IV_SPA != 0 || sd.IV_HP != 31 || sd.EV_ATK != 252 || sd.EV_SPE != 252 || sd.EV_HP != 4 || sd.Move1 != 10 || sd.Nature != Nature.Adamant) throw new Exception("Showdown fields failed.");
+if (!sdBefore.SequenceEqual(sdSession.ExportEntity())) throw new Exception("Showdown preview changed source.");
+Reject(()=>ShowdownText.Import(sdSource,"Grookey\nEVs: 252 Atk / 252 Def / 252 Spe"));
+Reject(()=>ShowdownText.Import(sdSource,"Pikachu\nLevel: 50"));
+Reject(()=>ShowdownText.Import(sdSource,"Grookey\nUnknown: 1"));
+sdSession.Apply(sd);
+var sdRound = ShowdownText.Import(sdSession.Entity!,ShowdownText.Export(sdSession.Entity!));
+if (sdRound.Species != sd.Species || sdRound.EV_ATK != sd.EV_ATK || sdRound.Move1 != sd.Move1 || sdRound.HeldItem != sd.HeldItem) throw new Exception("Showdown text round trip failed.");
+Console.WriteLine("Showdown preview, limits and supported text round trip passed.");
+
+// Box move/swap on a synthetic save, with original preserved until commit.
+var boxTest = BlankSaveFile.Get(GameVersion.E,"Test");
+var boxA = new PK3 { Species=252 }; boxA.RefreshChecksum();
+var boxB = new PK3 { Species=255 }; boxB.RefreshChecksum();
+boxTest.SetBoxSlotAtIndex(boxA,0,0,EntityImportSettings.None);
+boxTest.SetBoxSlotAtIndex(boxB,0,1,EntityImportSettings.None);
+var boxMoved = EditorSession.PrepareBoxMove(boxTest,0,0,0,2);
+if (boxTest.GetBoxSlotAtIndex(0,0).Species != 252 || boxMoved.GetBoxSlotAtIndex(0,0).Species != 0 || boxMoved.GetBoxSlotAtIndex(0,2).Species != 252) throw new Exception("Box move failed or changed source.");
+var boxSwapped = EditorSession.PrepareBoxMove(boxMoved,0,2,0,1);
+if (boxSwapped.GetBoxSlotAtIndex(0,1).Species != 252 || boxSwapped.GetBoxSlotAtIndex(0,2).Species != 255 || boxMoved.GetBoxSlotAtIndex(0,1).Species != 255) throw new Exception("Box swap failed or changed source.");
+Reject(()=>EditorSession.PrepareBoxMove(boxTest,0,0,0,0));
+Reject(()=>EditorSession.PrepareBoxMove(boxTest,0,0,boxTest.BoxCount,0));
+Console.WriteLine("Box move, swap, invalid destination and source preservation passed.");
