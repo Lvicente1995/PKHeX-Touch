@@ -41,7 +41,7 @@ public sealed partial class MainView : UserControl
             new TextBlock { Text = "Original files are backed up privately and never overwritten by this preview. Export a copy, then test it in your game.", TextWrapping = TextWrapping.Wrap }, Button("Export a backup", ExportBackup) } };
         official.Click += async (_, _) => await Run(async () => { if (officialUri != null) await TopLevel.GetTopLevel(this)!.Launcher.LaunchUriAsync(officialUri); });
         download.Click += async (_, _) => await Run(async () => { if (pending || session.Changed || session.IsDraft) throw new InvalidOperationException("Export your work and close the session before updating."); if (apkUri != null) await TopLevel.GetTopLevel(this)!.Launcher.LaunchUriAsync(apkUri); });
-        pages = new TabControl { ItemsSource = new[] { new TabItem { Header = "Editor", Content = Scroll(editor) }, new TabItem { Header = "Boxes", Content = Scroll(boxes) }, new TabItem { Header = "Updates", Content = Scroll(settings) }, new TabItem { Header = "Database", Content = Scroll(database) } } };
+        pages = new TabControl { ItemsSource = new[] { new TabItem { Header = "Editor", FontSize = 14, Content = Scroll(editor) }, new TabItem { Header = "Boxes", FontSize = 14, Content = Scroll(boxes) }, new TabItem { Header = "Updates", FontSize = 14, Content = Scroll(settings) }, new TabItem { Header = "Database", FontSize = 14, Content = Scroll(database) } } };
         var root = new DockPanel { Margin = new Thickness(12), LastChildFill = true };
         var top = new Border { Background = Blue, CornerRadius = new CornerRadius(8), Padding = new Thickness(6), Child = header };
         DockPanel.SetDock(top, Dock.Top); root.Children.Add(top);
@@ -318,6 +318,7 @@ public sealed partial class MainView : UserControl
             return Task.CompletedTask;
         }));
         editor.Children.Add(report);
+        editor.Children.Add(Button("Copy legality report", () => { if (pending) throw new InvalidOperationException("Apply or revert fields first."); return CopyText(DatabaseService.Report(pk, session.Save)); }));
         var main = new StackPanel { Spacing = 8 }; var met = new StackPanel { Spacing = 8 }; var stats = new StackPanel { Spacing = 8 }; var moves = new StackPanel { Spacing = 8 }; var ot = new StackPanel { Spacing = 8 };
         main.Children.Add(new TextBlock { Text = $"Species: {EditorSession.SpeciesName(pk)} • Gender: {new[] { "Male", "Female", "Genderless" }[Math.Min(2, (int)pk.Gender)]}" });
         if (!session.CanEdit) editor.Children.Add(new TextBlock { Text = "Read-only: unsupported format, egg, or invalid data.", TextWrapping = TextWrapping.Wrap });
@@ -381,6 +382,7 @@ public sealed partial class MainView : UserControl
         AddNumber(ot,"TID (raw 16-bit)",pk.TID16,0,65535,(p,v)=>p.TID16=(ushort)v);
         if(pk.Format>=3) AddNumber(ot,"SID (raw 16-bit)",pk.SID16,0,65535,(p,v)=>p.SID16=(ushort)v);
         ot.Children.Add(new TextBlock { Text = $"Displayed TID: {pk.DisplayTID} · Displayed SID: {pk.DisplaySID}\nRaw IDs are not the six-digit modern display IDs.", TextWrapping=TextWrapping.Wrap });
+        AddHomeTrackerEditor(ot, pk);
         foreach (var panel in new[] { main, met, stats, moves, ot }) panel.IsEnabled = session.CanEdit;
         if (session.CanEdit) editor.Children.Add(Row(Button("Apply changes", () => { if (!pending) { status.Text = session.IsDraft && session.Save != null ? "No pending fields. Choose a party or PC destination." : "No pending field changes."; return Task.CompletedTask; } var clone=pk.Clone(); foreach(var change in edits) change(clone); shinyEdit?.Invoke(clone); session.Apply(clone); RenderEditor(); RenderBoxes(); status.Text=session.IsDraft && session.Save != null ? "Draft changes applied. Choose a party or PC destination." : "Applied in memory. Export a copy to save."; return Task.CompletedTask; }), Button("Revert fields", () => { RenderEditor(); status.Text="Fields reverted to last applied values."; return Task.CompletedTask; })));
         editor.Children.Add(new TabControl { ItemsSource = new[] { new TabItem { Header="Main",Content=main,FontSize=14 },new TabItem {Header="Met",Content=met,FontSize=14},new TabItem {Header="Stats",Content=stats,FontSize=14},new TabItem {Header="Moves",Content=moves,FontSize=14},new TabItem {Header="OT",Content=ot,FontSize=14} } });

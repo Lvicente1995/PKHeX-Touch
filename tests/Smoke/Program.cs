@@ -13,6 +13,24 @@ var result = EntityFormat.GetFromBytes(session.Export(), EntityContext.Gen8);
 if (result is null || result.IV_HP != 31 || result.HeldItem != 1 || !result.Valid) throw new Exception("Edited round trip failed");
 if (bytes.SequenceEqual(session.Export())) throw new Exception("Expected edited bytes");
 Console.WriteLine("Synthetic PK8 import/edit/export smoke test passed.");
+// Synthetic tracker serialization test only; this does not establish HOME authenticity.
+var trackerSession = new EditorSession(); trackerSession.Open(bytes, "tracker-test.pk8");
+var trackerEdit = trackerSession.Entity!.Clone();
+HomeTracker.Set(trackerEdit, "0xFEDCBA9876543210");
+trackerSession.Apply(trackerEdit);
+var trackerParsed = EntityFormat.GetFromBytes(trackerSession.Export(), EntityContext.Gen8);
+if (trackerParsed is not IHomeTrack tracked || tracked.Tracker != 0xFEDCBA9876543210UL) throw new Exception("Tracker round trip failed.");
+var trackerUnrelated = trackerSession.Entity!.Clone(); trackerUnrelated.IV_HP = 30;
+trackerSession.Apply(trackerUnrelated);
+if (trackerSession.Entity is not IHomeTrack kept || kept.Tracker != tracked.Tracker) throw new Exception("Unrelated edit lost tracker.");
+foreach (var malformed in new[] { "", "XYZ", "10000000000000000", "-1" })
+{
+    bool rejected = false;
+    try { HomeTracker.Parse(malformed); } catch (InvalidDataException) { rejected = true; }
+    if (!rejected) throw new Exception("Accepted malformed tracker.");
+}
+if (HomeTracker.Parse("0") != 0 || HomeTracker.Format(ulong.MaxValue) != "FFFFFFFFFFFFFFFF") throw new Exception("Tracker boundary failed.");
+Console.WriteLine("Tracker parsing, serialization and preservation passed.");
 
 // Draft creation and Gen III stored-data round trip; not a legality fixture.
 foreach (var (format, species, context) in new (int, ushort, EntityContext)[] { (3, 252, EntityContext.Gen3), (8, 810, EntityContext.Gen8), (9, 906, EntityContext.Gen9) })

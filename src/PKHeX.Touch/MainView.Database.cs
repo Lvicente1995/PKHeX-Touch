@@ -121,6 +121,11 @@ public sealed partial class MainView
             make.IsEnabled = dbTrainer != null && !enc.IsEgg && (!dbSearchGift || (enc is MysteryGift mg
                 ? mg.Context == dbTrainer.Context || (dbForward.IsChecked == true && mg.Generation <= dbTrainer.BlankPKM.Format)
                 : dbTrainer.BlankPKM.Format == 3 || (dbForward.IsChecked == true && dbTrainer.BlankPKM.Format > 3)));
+            if (dbSearchGift && dbTrainer != null)
+            {
+                bool sameContext = enc is MysteryGift originGift ? originGift.Context == dbTrainer.Context : dbTrainer.BlankPKM.Format == 3;
+                row.Children.Add(HomeNote(sameContext ? "Recipient context matches gift." : "Different origin context — transfer may be required. Check preview legality."));
+            }
             row.Children.Add(make);
             dbResults.Children.Add(new Border { Background = Green, CornerRadius = new CornerRadius(6), Padding = new Thickness(6), Child = row });
         }
@@ -145,7 +150,7 @@ public sealed partial class MainView
             dbCount.Text = "Preview ready above the result list.";
             dbPreview.Children.Add(new TextBlock { Text = $"{EditorSession.SpeciesName(preview)} • Lv. {preview.CurrentLevel} • {preview.Nature}{(preview.IsShiny ? " ★" : "")}", FontSize = 18, FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap });
             dbPreview.Children.Add(SpriteCatalog.View(preview, 88));
-            dbPreview.Children.Add(new TextBlock { Text = $"Origin: {GameName(preview.Version)} • Format: {preview.GetType().Name} • Met location ID: {preview.MetLocation}\nOT: {preview.OriginalTrainerName} • TID: {preview.DisplayTID}\n{(analysis.Parsed && analysis.Valid ? "Core legality check passed" : "Core legality check did not pass — cannot use this preview in normal mode")}", TextWrapping = TextWrapping.Wrap });
+            dbPreview.Children.Add(new TextBlock { Text = $"Origin: {GameName(preview.Version)} • Format: {preview.GetType().Name} • Met location ID: {preview.MetLocation}\nOT: {preview.OriginalTrainerName} • TID: {preview.DisplayTID}", TextWrapping = TextWrapping.Wrap });
             var report = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
             dbPreview.Children.Add(Button("Show / hide report", () => { report.IsVisible = !report.IsVisible; if (report.IsVisible) report.Text = DatabaseService.Report(preview, trainer); return Task.CompletedTask; }));
             dbPreview.Children.Add(report);
@@ -156,6 +161,8 @@ public sealed partial class MainView
                 dbPreview.Children.Clear(); status.Text = "Database Pokémon loaded as a draft. Export Pokémon or choose a party or PC destination."; return Task.CompletedTask;
             });
             use.IsEnabled = analysis.Parsed && analysis.Valid && (preview.Format >= 6 || preview is PK3) && (session.Save == null || session.Save.BlankPKM.GetType() == preview.GetType());
+            AddDatabaseTracker(preview, trainer, use, report);
+            dbPreview.Children.Add(Button("Copy legality report", () => { return CopyText(DatabaseService.Report(preview, trainer)); }));
             dbPreview.Children.Add(use);
         }
         catch { dbCount.Text = "Generation failed. See status below."; throw; }
