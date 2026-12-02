@@ -3,7 +3,7 @@ using PKHeX.Core;
 namespace PKHeX.Touch;
 
 // Original bytes are never modified. Save exports are always explicit copies.
-public sealed class EditorSession
+public sealed partial class EditorSession
 {
     public SaveFile? Save { get; private set; }
     public PKM? Entity { get; private set; }
