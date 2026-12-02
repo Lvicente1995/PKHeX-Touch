@@ -11,7 +11,7 @@ public sealed partial class MainView
 {
     readonly Dictionary<Button,(int Box,int Slot,bool Occupied)> dragSlots = new();
     readonly Dictionary<Button,int> dragArrows = new();
-    readonly DispatcherTimer holdTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    readonly DispatcherTimer holdTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     readonly DispatcherTimer dragTick = new() { Interval = TimeSpan.FromMilliseconds(50) };
     readonly Canvas dragOverlay = new() { IsHitTestVisible = false, ClipToBounds = true };
     IPointer? dragPointer;
@@ -47,7 +47,7 @@ public sealed partial class MainView
     void AddDragHelp(SaveFile sav)
     {
         if (!EditorSession.SupportsBoxMove(sav) || session.IsDraft) return;
-        boxes.Children.Add(new TextBlock { Text = "Tap to edit • Hold 1 second to pick up • Drag to move or swap. Hold over ‹ / › to change boxes, or near the top/bottom edge to scroll. Party transfers may reset battle stats.", TextWrapping = TextWrapping.Wrap, FontSize = 12 });
+        boxes.Children.Add(new TextBlock { Text = "Tap to edit • Hold briefly to pick up • Drag to move or swap. Hold over ‹ / › to change boxes, or near the top/bottom edge to scroll. Party transfers may reset battle stats.", TextWrapping = TextWrapping.Wrap, FontSize = 12 });
     }
     Button DragSlot(Button b, PKM? pk, int box,int slot)
     {
