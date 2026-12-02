@@ -1,0 +1,212 @@
+name: Prepare v0.3.3 HOME Tracker update
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: prepare-v033-home-tracker
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - name: Create source patch (no launcher icon changes)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --heads origin refs/heads/v0.3.3-home-tracker >/dev/null 2>&1; then
+            echo 'Patch branch already exists. Review it before running this workflow again.'
+            exit 1
+          fi
+          python3 - <<'PYTHON'
+          from pathlib import Path
+
+          NEW_FILES = {
+              'src/PKHeX.Touch/HomeTracker.cs': r'''using System.Globalization;
+          using PKHeX.Core;
+
+          namespace PKHeX.Touch;
+
+          public static class HomeTracker
+          {
+              public static string Format(ulong value) => value.ToString("X16", CultureInfo.InvariantCulture);
+              public static ulong Parse(string? input)
+              {
+                  var text = (input ?? "").Trim();
+                  if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) text = text[2..];
+                  if (text.Length is < 1 or > 16 || !ulong.TryParse(text, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var value))
+                      throw new InvalidDataException("HOME Tracker must be 1–16 hexadecimal digits (0–9, A–F). Zero means missing.");
+                  return value;
+              }
+              public static void Set(PKM pk, string? input)
+              {
+                  if (pk is not IHomeTrack home) throw new InvalidOperationException("This Pokémon format has no HOME Tracker field.");
+                  home.Tracker = Parse(input);
+              }
+          }
+          ''',
+              'src/PKHeX.Touch/MainView.HomeTracker.cs': r'''using Avalonia.Controls;
+          using Avalonia.Input.Platform;
+          using Avalonia.Media;
+          using PKHeX.Core;
+
+          namespace PKHeX.Touch;
+          public sealed partial class MainView
+          {
+              const string HomeWarning = "Advanced data: a nonzero tracker does not prove a real Pokémon HOME transfer. Preserve the Pokémon's own tracker. Zero means missing; not every Pokémon requires one.";
+              static TextBlock HomeNote(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 13 };
+              async Task CopyText(string text)
+              {
+                  var clipboard = TopLevel.GetTopLevel(this)?.Clipboard ?? throw new InvalidOperationException("Clipboard unavailable.");
+                  await clipboard.SetTextAsync(text);
+                  status.Text = "Copied to clipboard.";
+              }
+              void AddHomeTrackerEditor(StackPanel panel, PKM pk)
+              {
+                  if (pk is not IHomeTrack tracker) return;
+                  Label(panel, "Pokémon HOME Tracker (hexadecimal)");
+                  var original = HomeTracker.Format(tracker.Tracker);
+                  var field = new TextBox { Text = original, MinHeight = 42, Watermark = "16 hexadecimal digits" };
+                  var note = HomeNote(tracker.Tracker == 0 ? "Tracker missing." : "Tracker present (not server-verified).");
+                  panel.Children.Add(field); panel.Children.Add(note); panel.Children.Add(HomeNote(HomeWarning));
+                  panel.Children.Add(Button("Copy tracker", () => CopyText(HomeTracker.Format(HomeTracker.Parse(field.Text)))));
+                  field.TextChanged += (_, _) => {
+                      try { note.Text = HomeTracker.Parse(field.Text) == 0 ? "Tracker missing." : "Tracker present (not server-verified)."; note.Foreground = Brush.Parse("#52616B"); }
+                      catch (InvalidDataException e) { note.Text = e.Message; note.Foreground = Brush.Parse("#B42318"); }
+                  };
+                  fieldChanges.Add(() => (field.Text ?? "") != original);
+                  edits.Add(p => { if ((field.Text ?? "") != original) HomeTracker.Set(p, field.Text); });
+              }
+              void AddDatabaseTracker(PKM preview, SaveFile trainer, Button use, TextBlock report)
+              {
+                  var summary = HomeNote("");
+                  dbPreview.Children.Add(summary);
+                  bool FormatSupported() => (preview.Format >= 6 || preview is PK3) && (session.Save == null || session.Save.BlankPKM.GetType() == preview.GetType());
+                  void RefreshResult()
+                  {
+                      var result = new LegalityAnalysis(preview, trainer.Personal);
+                      bool valid = result.Parsed && result.Valid;
+                      use.IsEnabled = valid && FormatSupported();
+                      summary.Text = valid ? "Core legality check passed (not server verification)." : "Core legality check did not pass — cannot adopt in normal mode.";
+                      summary.Foreground = Brush.Parse(valid ? "#216740" : "#B42318");
+                      if (report.IsVisible) report.Text = DatabaseService.Report(preview, trainer);
+                  }
+                  RefreshResult();
+                  if (preview is not IHomeTrack home) return;
+                  Label(dbPreview, "Pokémon HOME Tracker (hexadecimal)");
+                  var field = new TextBox { Text = HomeTracker.Format(home.Tracker), MinHeight = 42, Watermark = "16 hexadecimal digits" };
+                  dbPreview.Children.Add(field);
+                  dbPreview.Children.Add(HomeNote(HomeWarning));
+                  if (home.Tracker == 0) dbPreview.Children.Add(HomeNote("Generated preview has no tracker. If Core requires a transfer record, use an authentically transferred Pokémon."));
+                  field.TextChanged += (_, _) => {
+                      if (string.Equals(field.Text, HomeTracker.Format(home.Tracker), StringComparison.OrdinalIgnoreCase) && use.IsEnabled) return;
+                      use.IsEnabled = false;
+                      summary.Text = "Tracker text changed. Apply and recheck before adopting.";
+                      summary.Foreground = Brush.Parse("#9B6200");
+                      report.IsVisible = false; report.Text = "";
+                  };
+                  dbPreview.Children.Add(Row(Button("Copy tracker", () => CopyText(HomeTracker.Format(HomeTracker.Parse(field.Text)))), Button("Apply tracker & recheck", () => {
+                      use.IsEnabled = false;
+                      if (!ReferenceEquals(dbSessionSave, session.Save) || dbResultRevision != dbFilterRevision)
+                          throw new InvalidOperationException("Session or filters changed. Generate another preview.");
+                      HomeTracker.Set(preview, field.Text);
+                      preview.RefreshChecksum();
+                      report.IsVisible = true;
+                      RefreshResult();
+                      status.Text = "Preview rechecked. No save slot changed.";
+                      return Task.CompletedTask;
+                  })));
+              }
+          }
+          ''',
+              'V0.3.3-TESTING.md': r'''# PKHeX Touch 0.3.3 — HOME Tracker (icon unchanged)
+
+          Official Core remains pinned to 26.10.18. No package ID or signing key changes.
+
+          ## Test on copies only
+
+          - CI: confirm existing Core smoke tests and APK packaging. Launcher icon and Android build configuration are unchanged.
+          - Open a PK8 with a real nonzero tracker; OT shows 16 uppercase hex digits. Apply an unrelated edit and export; reopen and confirm tracker unchanged.
+          - For a disposable test Pokémon, verify lowercase, optional `0x`, zero, and 16-digit values are accepted. More than 16 digits, nonhex text, and blank input must fail without applying changes. Use zero only on a disposable copy; do not reuse another Pokémon's tracker.
+          - PK3 has no tracker field. Eggs and read-only formats remain protected by existing editor rules.
+          - Generate a Jirachi preview in Sword/Shield. Missing tracker is shown when applicable. Editing the tracker text disables adoption until rechecked. Normal mode still requires the actual Core legality check to pass; the app never contacts HOME or validates tracker authenticity.
+          - Verify a valid native encounter can still be adopted without any tracker editing. Copy the legality report and confirm it matches the displayed Pokémon.
+          - Check save export/reload, update tab, existing backups and EV validation as before.
+
+          Source-level patch; .NET/Android compilation and runtime tests not performed in the authoring environment.
+          ''',
+          }
+
+          def replace_once(text, old, new, label):
+              n=text.count(old)
+              if n!=1: raise ValueError(f'{label}: expected exactly one matching anchor, found {n}. No output was written.')
+              return text.replace(old,new,1)
+
+          def prepare(root):
+              changes={}
+              def read(path): return (root/path).read_text(encoding='utf-8-sig')
+              def change(path, old, new):
+                  changes[path]=replace_once(changes.get(path,read(path)),old,new,path)
+              p='Directory.Build.props'
+              change(p,'<PortVersion>0.3.2</PortVersion>','<PortVersion>0.3.3</PortVersion>')
+              p='src/PKHeX.Touch/MainView.cs'
+              change(p,'        foreach (var panel in new[] { main, met, stats, moves, ot })','        AddHomeTrackerEditor(ot, pk);\n        foreach (var panel in new[] { main, met, stats, moves, ot })')
+              change(p,'        editor.Children.Add(report);','        editor.Children.Add(report);\n        editor.Children.Add(Button("Copy legality report", () => { if (pending) throw new InvalidOperationException("Apply or revert fields first."); return CopyText(DatabaseService.Report(pk, session.Save)); }));')
+              for tab in ('Editor','Boxes','Updates','Database'):
+                  change(p,f'Header = "{tab}", Content = Scroll(',f'Header = "{tab}", FontSize = 14, Content = Scroll(')
+              p='src/PKHeX.Touch/MainView.Database.cs'
+              change(p,'\\n{(analysis.Parsed && analysis.Valid ? "Core legality check passed" : "Core legality check did not pass — cannot use this preview in normal mode")}','')
+              change(p,'            dbPreview.Children.Add(use);','            AddDatabaseTracker(preview, trainer, use, report);\n            dbPreview.Children.Add(Button("Copy legality report", () => { return CopyText(DatabaseService.Report(preview, trainer)); }));\n            dbPreview.Children.Add(use);')
+              # Distinguish gift context without asserting every cross-context gift requires HOME.
+              change(p,'            row.Children.Add(make);','            if (dbSearchGift && dbTrainer != null)\n            {\n                bool sameContext = enc is MysteryGift originGift ? originGift.Context == dbTrainer.Context : dbTrainer.BlankPKM.Format == 3;\n                row.Children.Add(HomeNote(sameContext ? "Recipient context matches gift." : "Different origin context — transfer may be required. Check preview legality."));\n            }\n            row.Children.Add(make);')
+              p='tests/Smoke/Program.cs'
+              change(p,'Console.WriteLine("Synthetic PK8 import/edit/export smoke test passed.");', '''Console.WriteLine("Synthetic PK8 import/edit/export smoke test passed.");
+          // Synthetic tracker serialization test only; this does not establish HOME authenticity.
+          var trackerSession = new EditorSession(); trackerSession.Open(bytes, "tracker-test.pk8");
+          var trackerEdit = trackerSession.Entity!.Clone();
+          HomeTracker.Set(trackerEdit, "0xFEDCBA9876543210");
+          trackerSession.Apply(trackerEdit);
+          var trackerParsed = EntityFormat.GetFromBytes(trackerSession.Export(), EntityContext.Gen8);
+          if (trackerParsed is not IHomeTrack tracked || tracked.Tracker != 0xFEDCBA9876543210UL) throw new Exception("Tracker round trip failed.");
+          var trackerUnrelated = trackerSession.Entity!.Clone(); trackerUnrelated.IV_HP = 30;
+          trackerSession.Apply(trackerUnrelated);
+          if (trackerSession.Entity is not IHomeTrack kept || kept.Tracker != tracked.Tracker) throw new Exception("Unrelated edit lost tracker.");
+          foreach (var malformed in new[] { "", "XYZ", "10000000000000000", "-1" })
+          {
+              bool rejected = false;
+              try { HomeTracker.Parse(malformed); } catch (InvalidDataException) { rejected = true; }
+              if (!rejected) throw new Exception("Accepted malformed tracker.");
+          }
+          if (HomeTracker.Parse("0") != 0 || HomeTracker.Format(ulong.MaxValue) != "FFFFFFFFFFFFFFFF") throw new Exception("Tracker boundary failed.");
+          Console.WriteLine("Tracker parsing, serialization and preservation passed.");''')
+              for target, contents in NEW_FILES.items():
+                  if (root/target).exists(): raise ValueError(f'New file already exists: {target}; stop instead of overwriting.')
+                  changes[target]=contents
+              return changes
+
+          root = Path.cwd()
+          changes = prepare(root)
+          for name, contents in changes.items():
+              target = root / name
+              target.parent.mkdir(parents=True, exist_ok=True)
+              target.write_text(contents, encoding='utf-8', newline='\n')
+          print('Prepared files:', ', '.join(changes))
+          PYTHON
+          git diff --check
+      - name: Publish review branch (main is not modified)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c v0.3.3-home-tracker
+          git add Directory.Build.props src/PKHeX.Touch/MainView.cs src/PKHeX.Touch/MainView.Database.cs src/PKHeX.Touch/HomeTracker.cs src/PKHeX.Touch/MainView.HomeTracker.cs tests/Smoke/Program.cs V0.3.3-TESTING.md
+          git diff --cached --check
+          git diff --cached --stat
+          git commit -m 'PKHeX Touch v0.3.3: HOME tracker editor and legality report improvements'
+          git push origin HEAD:refs/heads/v0.3.3-home-tracker
+          echo 'Review and merge: https://github.com/Lvicente1995/PKHeX-Touch/compare/main...v0.3.3-home-tracker?expand=1' >> "$GITHUB_STEP_SUMMARY"
