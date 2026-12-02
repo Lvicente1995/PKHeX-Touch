@@ -5,7 +5,7 @@
     <LangVersion>latest</LangVersion>
     <AvaloniaVersion>12.0.0</AvaloniaVersion>
     <CoreVersion>26.10.18</CoreVersion>
-    <PortVersion>0.3.2</PortVersion>
+    <PortVersion>0.3.3</PortVersion>
     <UpdateRepository Condition="'$(UpdateRepository)' == ''"></UpdateRepository>
     <UseUpstreamSource Condition="'$(UseUpstreamSource)' == ''">false</UseUpstreamSource>
   </PropertyGroup>
