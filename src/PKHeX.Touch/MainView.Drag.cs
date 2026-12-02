@@ -11,7 +11,7 @@ public sealed partial class MainView
 {
     readonly Dictionary<Button,(int Box,int Slot,bool Occupied)> dragSlots = new();
     readonly Dictionary<Button,int> dragArrows = new();
-    readonly DispatcherTimer holdTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    readonly DispatcherTimer holdTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     readonly DispatcherTimer dragTick = new() { Interval = TimeSpan.FromMilliseconds(50) };
     readonly Canvas dragOverlay = new() { IsHitTestVisible = false, ClipToBounds = true };
     IPointer? dragPointer;
