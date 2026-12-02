@@ -1,3 +1,4 @@
+
 using PKHeX.Core;
 using PKHeX.Touch;
 
@@ -13,6 +14,7 @@ var result = EntityFormat.GetFromBytes(session.Export(), EntityContext.Gen8);
 if (result is null || result.IV_HP != 31 || result.HeldItem != 1 || !result.Valid) throw new Exception("Edited round trip failed");
 if (bytes.SequenceEqual(session.Export())) throw new Exception("Expected edited bytes");
 Console.WriteLine("Synthetic PK8 import/edit/export smoke test passed.");
+
 // Synthetic tracker serialization test only; this does not establish HOME authenticity.
 var trackerSession = new EditorSession(); trackerSession.Open(bytes, "tracker-test.pk8");
 var trackerEdit = trackerSession.Entity!.Clone();
@@ -46,7 +48,6 @@ foreach (var (format, species, context) in new (int, ushort, EntityContext)[] { 
     if (reopened.Entity?.Species != species) throw new Exception("Reopen failed: " + format);
 }
 Console.WriteLine("Synthetic PK3, PK8 and PK9 draft round trips passed.");
-
 
 // EV regression: reject before modifying the session, including the user's 1009-EV case.
 static void Reject(Action action)
@@ -125,7 +126,6 @@ var earlyGifts = DatabaseService.FindGiftEncounters(25, 3);
 if (earlyGifts.Length == 0 || earlyGifts.Any(e => e.Species != 25)) throw new Exception("Gen III Pikachu gift search failed.");
 Console.WriteLine("Party append, gap/capacity protection, replacement, compaction and Gen III gift search passed.");
 
-
 // Save-search tests use real encoded/decoded Gen III name fields, not mocked strings.
 var searchFixture = generated.Clone();
 searchFixture.Nickname = "Sky"; searchFixture.IsNicknamed = true;
@@ -173,15 +173,54 @@ if (sdRound.Species != sd.Species || sdRound.EV_ATK != sd.EV_ATK || sdRound.Move
 Console.WriteLine("Showdown preview, limits and supported text round trip passed.");
 
 // Box move/swap on a synthetic save, with original preserved until commit.
-var boxTest = BlankSaveFile.Get(GameVersion.E,"Test");
+// Initialize a serialized Emerald save with all 14 active sectors.
+// BlankSaveFile.Get creates an in-memory fixture that cannot be cloned
+// through the normal Gen III save serialization path.
+var boxTestData = new byte[0x20000];
+
+for (int sector = 0; sector < 14; sector++)
+{
+    int offset = sector * 0x1000;
+
+    System.Buffers.Binary.BinaryPrimitives
+        .WriteUInt16LittleEndian(
+            boxTestData.AsSpan(offset + 0xFF4, 2),
+            (ushort)sector);
+
+    System.Buffers.Binary.BinaryPrimitives
+        .WriteUInt32LittleEndian(
+            boxTestData.AsSpan(offset + 0xFF8, 4),
+            0x08012025u);
+
+    System.Buffers.Binary.BinaryPrimitives
+        .WriteUInt32LittleEndian(
+            boxTestData.AsSpan(offset + 0xFFC, 4),
+            1u);
+}
+
+// Mark the trainer name as international rather than Japanese.
+boxTestData[6] = 0xFF;
+boxTestData[7] = 0xFF;
+
+var boxTest = new SAV3E(boxTestData)
+{
+    OT = "Test",
+    Language = 2
+};
+
 var boxA = new PK3 { Species=252 }; boxA.RefreshChecksum();
 var boxB = new PK3 { Species=255 }; boxB.RefreshChecksum();
+
 boxTest.SetBoxSlotAtIndex(boxA,0,0,EntityImportSettings.None);
 boxTest.SetBoxSlotAtIndex(boxB,0,1,EntityImportSettings.None);
+
 var boxMoved = EditorSession.PrepareBoxMove(boxTest,0,0,0,2);
 if (boxTest.GetBoxSlotAtIndex(0,0).Species != 252 || boxMoved.GetBoxSlotAtIndex(0,0).Species != 0 || boxMoved.GetBoxSlotAtIndex(0,2).Species != 252) throw new Exception("Box move failed or changed source.");
+
 var boxSwapped = EditorSession.PrepareBoxMove(boxMoved,0,2,0,1);
 if (boxSwapped.GetBoxSlotAtIndex(0,1).Species != 252 || boxSwapped.GetBoxSlotAtIndex(0,2).Species != 255 || boxMoved.GetBoxSlotAtIndex(0,1).Species != 255) throw new Exception("Box swap failed or changed source.");
+
 Reject(()=>EditorSession.PrepareBoxMove(boxTest,0,0,0,0));
 Reject(()=>EditorSession.PrepareBoxMove(boxTest,0,0,boxTest.BoxCount,0));
+
 Console.WriteLine("Box move, swap, invalid destination and source preservation passed.");
