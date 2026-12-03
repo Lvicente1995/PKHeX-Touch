@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <AvaloniaVersion>12.0.0</AvaloniaVersion>
-    <CoreVersion>26.10.18</CoreVersion>
+    <CoreVersion>26.12.02</CoreVersion>
     <PortVersion>0.3.8</PortVersion>
     <UpdateRepository Condition="'$(UpdateRepository)' == ''"></UpdateRepository>
     <UseUpstreamSource Condition="'$(UseUpstreamSource)' == ''">false</UseUpstreamSource>
