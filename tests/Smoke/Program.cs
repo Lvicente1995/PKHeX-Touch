@@ -229,94 +229,142 @@ Console.WriteLine("Box move, swap, invalid destination and source preservation p
 var dragTest = boxTest.Clone();
 EditorSession.WritePartyPokemon(dragTest, boxA, 0);
 EditorSession.WritePartyPokemon(dragTest, boxB, 1);
+
 var dragOut = EditorSession.PrepareDrag(dragTest,-1,0,0,3);
 if (dragTest.PartyCount != 2 || dragTest.GetBoxSlotAtIndex(0,3).Species != 0 || dragOut.PartyCount != 1 || dragOut.GetBoxSlotAtIndex(0,3).Species != boxA.Species) throw new Exception("Drag deposit mutated source or lost Pokémon.");
+
 var dragBack = EditorSession.PrepareDrag(dragOut,0,3,-1,1);
 if (dragBack.PartyCount != 2 || dragBack.GetPartySlotAtIndex(1).Species != boxA.Species || dragBack.GetBoxSlotAtIndex(0,3).Species != 0) throw new Exception("Drag withdrawal failed.");
+
 var dragSwap = EditorSession.PrepareDrag(dragBack,-1,1,0,1);
 if (dragSwap.GetPartySlotAtIndex(1).Species != boxB.Species || dragSwap.GetBoxSlotAtIndex(0,1).Species != boxA.Species || dragBack.GetPartySlotAtIndex(1).Species != boxA.Species) throw new Exception("Drag party/PC swap failed.");
+
 Reject(()=>EditorSession.PrepareDrag(dragOut,-1,0,0,4));
 Reject(()=>EditorSession.PrepareDrag(dragTest,0,0,-1,4));
+
 Console.WriteLine("Drag PC/party transactional moves, swaps and safety checks passed.");
 
 // Generator must reject malformed sets before searching; do not treat a failed search as a legal result.
 Reject(()=>ShowdownGenerator.Generate(swordContext,"Grookey\nEVs: 252 Atk / 252 Def / 252 Spe"));
 Reject(()=>ShowdownGenerator.Generate(swordContext,"Not a Pokemon\nLevel: 1"));
+
 Console.WriteLine("Showdown generator invalid input checks passed. Test exact legal encounter generation on device.");
 
 // v0.3.6: exercise the destination coordinates used by hold-to-drag.
 var holdAcross = EditorSession.PrepareDrag(dragTest,0,0,1,5);
 if (holdAcross.GetBoxSlotAtIndex(0,0).Species != 0 || holdAcross.GetBoxSlotAtIndex(1,5).Species != boxA.Species || dragTest.GetBoxSlotAtIndex(0,0).Species != boxA.Species)
     throw new Exception("Cross-box drag lost data or changed source.");
+
 var holdSwapBack = EditorSession.PrepareDrag(holdAcross,1,5,0,1);
 if (holdSwapBack.GetBoxSlotAtIndex(0,1).Species != boxA.Species || holdSwapBack.GetBoxSlotAtIndex(1,5).Species != boxB.Species || holdAcross.GetBoxSlotAtIndex(0,1).Species != boxB.Species)
     throw new Exception("Cross-box swap failed.");
+
 var holdPartySwap = EditorSession.PrepareDrag(dragTest,0,0,-1,1);
 if (holdPartySwap.PartyCount != 2 || holdPartySwap.GetPartySlotAtIndex(1).Species != boxA.Species || holdPartySwap.GetBoxSlotAtIndex(0,0).Species != boxB.Species || dragTest.GetPartySlotAtIndex(1).Species != boxB.Species)
     throw new Exception("PC to occupied party swap failed.");
+
 var holdPartyReturn = EditorSession.PrepareDrag(holdPartySwap,-1,1,0,0);
 if (holdPartyReturn.PartyCount != 2 || holdPartyReturn.GetPartySlotAtIndex(1).Species != boxB.Species || holdPartyReturn.GetBoxSlotAtIndex(0,0).Species != boxA.Species)
     throw new Exception("Party to occupied PC swap failed.");
+
 Console.WriteLine("Hold-to-drag cross-box and bidirectional party/PC engine checks passed.");
 
 // v0.3.9: native breeding previews, state and requested attributes.
 var egg39Sav = BlankSaveFile.Get(GameVersion.SW, "Test");
+
 var sobble39 = DatabaseService.FindEncounters(egg39Sav, GameVersion.SW, 816).FirstOrDefault(e => e is EncounterEgg8)
     ?? throw new Exception("Sobble breeding encounter missing.");
+
 var hatch39 = DatabaseService.Generate(sobble39, egg39Sav, false, (int)Nature.Adamant);
 if (hatch39.IsEgg || hatch39.Species != 816 || hatch39.Nature != Nature.Adamant || !new LegalityAnalysis(hatch39, egg39Sav.Personal).Valid)
     throw new Exception("Hatched Sobble preview failed.");
+
 var egg39 = DatabaseEggs.Generate(sobble39, egg39Sav, false, (int)Nature.Adamant, true);
 if (!egg39.IsEgg || egg39.Species != 816 || egg39.Nature != Nature.Adamant || !new LegalityAnalysis(egg39, egg39Sav.Personal).Valid)
     throw new Exception("Unhatched Sobble preview failed.");
+
 var egg39Bytes = new byte[egg39.SIZE_STORED]; egg39.WriteDecryptedDataStored(egg39Bytes);
 var egg39Parsed = EntityFormat.GetFromBytes(egg39Bytes, EntityContext.Gen8);
+
 if (egg39Parsed is not PK8 { IsEgg: true, Species: 816 } || !egg39Parsed.Valid || egg39Parsed.PID != egg39.PID)
     throw new Exception("Egg serialization failed.");
+
 var torch39Sav = BlankSaveFile.Get(GameVersion.E, "Test");
 var torch39 = ShowdownGenerator.Generate(torch39Sav, "Torchic (F)\nAbility: Blaze\nLevel: 5\nAdamant Nature\nShiny: Yes\nIVs: 31 HP / 31 Atk / 31 Def / 31 SpA / 31 SpD / 31 Spe\n- Scratch\n- Growl");
+
 if (torch39 is not PK3 || !torch39.IsShiny || torch39.Gender != 1 || torch39.Nature != Nature.Adamant || torch39.CurrentLevel != 5 || torch39.IV_HP != 31 || torch39.IV_ATK != 31 || torch39.IV_DEF != 31 || torch39.IV_SPA != 31 || torch39.IV_SPD != 31 || torch39.IV_SPE != 31 || !new LegalityAnalysis(torch39, torch39Sav.Personal).Valid)
     throw new Exception("Shiny Gen III request was not preserved or failed legality.");
+
 Console.WriteLine("Native egg previews, egg serialization and exact shiny Torchic attributes passed.");
 
-// v0.4.0: moving eggs is distinct from editing them. Reuse the native Sword fixtures above.
+// v0.4.0: moving eggs is distinct from editing them.
+// Reuse the native Sword fixtures above.
 static byte[] EggBytes40(PKM pk)
 {
-    var data = new byte[pk.SIZE_STORED]; pk.Clone().WriteDecryptedDataStored(data); return data;
+    var data = new byte[pk.SIZE_STORED];
+    pk.Clone().WriteDecryptedDataStored(data);
+    return data;
 }
+
+// FIX: Initialize the synthetic Sword save's storage metadata.
+// Blank saves do not initialize the unlocked-box block's type.
 var move40 = (SAV8SWSH)egg39Sav.Clone();
 
-// Initialize unlocked-box metadata in the synthetic test save.
 var unlocked40 = move40.Blocks.GetBlock(
     SaveBlockAccessor8SWSH.KBoxesUnlocked);
 
 unlocked40.ChangeStoredType(SCTypeCode.Byte);
 move40.BoxesUnlocked = move40.BoxCount;
 
-// Initialize empty battle-team references.
+// Clear and persist empty battle-team references so that
+// synthetic storage slots are not mistakenly marked as reserved.
 move40.TeamIndexes.ClearBattleTeams();
 move40.TeamIndexes.SaveBattleTeams();
+
+if (move40.BoxesUnlocked != move40.BoxCount)
+    throw new Exception("Sword test fixture box initialization failed.");
+
 move40.SetBoxSlotAtIndex(egg39.Clone(),0,0,EntityImportSettings.None);
 move40.SetBoxSlotAtIndex(hatch39.Clone(),0,1,EntityImportSettings.None);
 EditorSession.WritePartyPokemon(move40,hatch39,0);
+
 var bytes40 = EggBytes40(move40.GetBoxSlotAtIndex(0,0));
+
+// Egg and regular Pokémon swap.
 var swapped40 = EditorSession.PrepareDrag(move40,0,0,0,1);
+
 if (!EggBytes40(swapped40.GetBoxSlotAtIndex(0,1)).SequenceEqual(bytes40) || swapped40.GetBoxSlotAtIndex(0,0).IsEgg || !move40.GetBoxSlotAtIndex(0,0).IsEgg)
     throw new Exception("Egg/PC swap failed or mutated original.");
+
+// Egg withdrawal from PC to party.
 var party40 = EditorSession.PrepareDrag(swapped40,0,1,-1,1);
+
 if (party40.PartyCount != 2 || !EggBytes40(party40.GetPartySlotAtIndex(1)).SequenceEqual(bytes40) || party40.GetBoxSlotAtIndex(0,1).Species != 0)
     throw new Exception("Egg PC-to-party failed.");
+
+// Reorder egg and regular Pokémon in the party.
 var reorder40 = EditorSession.PrepareDrag(party40,-1,1,-1,0);
+
 if (!EggBytes40(reorder40.GetPartySlotAtIndex(0)).SequenceEqual(bytes40) || reorder40.GetPartySlotAtIndex(1).IsEgg)
     throw new Exception("Egg party swap failed.");
+
+// Deposit the egg back into the PC.
 var deposit40 = EditorSession.PrepareDrag(reorder40,-1,0,0,2);
+
 if (deposit40.PartyCount != 1 || !EggBytes40(deposit40.GetBoxSlotAtIndex(0,2)).SequenceEqual(bytes40) || deposit40.GetPartySlotAtIndex(0).IsEgg)
     throw new Exception("Egg party-to-PC failed.");
+
+// Protect the final non-egg party member.
 Reject(()=>EditorSession.PrepareDrag(deposit40,0,2,-1,0));
 Reject(()=>EditorSession.PrepareDrag(deposit40,-1,0,0,2));
+
 if (!EggBytes40(deposit40.GetBoxSlotAtIndex(0,2)).SequenceEqual(bytes40) || deposit40.GetPartySlotAtIndex(0).IsEgg)
     throw new Exception("Rejected last-member swap mutated save.");
+
+// Move an egg between different PC boxes.
 var nextBox40 = EditorSession.PrepareDrag(deposit40,0,2,1,0);
+
 if (!EggBytes40(nextBox40.GetBoxSlotAtIndex(1,0)).SequenceEqual(bytes40) || nextBox40.GetBoxSlotAtIndex(0,2).Species != 0)
     throw new Exception("Egg cross-box move failed.");
+
 Console.WriteLine("Egg PC swaps, cross-box moves, party transfers, stored bytes and last-member guard passed.");
