@@ -13,5 +13,8 @@
   <ItemGroup Condition="'$(UseUpstreamSource)' == 'true'">
     <EmbeddedResource Include="../../upstream/PKHeX.Drawing.PokeSprite/Resources/img/Big Pokemon Sprites/b_*.png" LogicalName="Sprites.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../upstream/PKHeX.Drawing.PokeSprite/Resources/img/Big Shiny Sprites/b_*.png" LogicalName="Sprites.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../upstream/PKHeX.Drawing.PokeSprite/Resources/**/egg.png;../../upstream/PKHeX.Drawing.PokeSprite/Resources/**/b_egg.png;../../upstream/PKHeX.Drawing.PokeSprite/Resources/**/egg_0.png;../../upstream/PKHeX.Drawing.PokeSprite/Resources/**/b_egg_0.png"
+      Exclude="../../upstream/PKHeX.Drawing.PokeSprite/Resources/img/Big Pokemon Sprites/b_*.png;../../upstream/PKHeX.Drawing.PokeSprite/Resources/img/Big Shiny Sprites/b_*.png"
+      LogicalName="EggSprites.%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

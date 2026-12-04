@@ -330,7 +330,7 @@ public sealed partial class MainView : UserControl
         AddText(main, "Nickname", pk.Nickname, pk.MaxStringLengthNickname, (p,v) => { p.Nickname = v; p.IsNicknamed = true; });
         AddNumber(main, "Level", pk.CurrentLevel, 1, 100, (p,v) => p.CurrentLevel = (byte)v);
         if (pk.Format >= 2) AddChoice(main, "Held item", GameInfo.Strings.GetItemStrings(pk.Context, pk.Version), pk.HeldItem, pk.MaxItemID, (p,v) => p.HeldItem = v);
-        if (pk.Format >= 6) { AddChoice(main, "Gender", new[] { "Male", "Female", "Genderless" }, pk.Gender, 2, (p,v) => p.Gender = (byte)v); AddChoice(main, "Nature", GameInfo.Strings.natures, (int)pk.Nature, 24, (p,v) => p.Nature = (Nature)v); AddChoice(main, "Ability", GameInfo.Strings.abilitylist, pk.Ability, pk.MaxAbilityID, (p,v) => p.SetAbility(v)); }
+        if (pk.Format >= 6) { AddChoice(main, "Gender", new[] { "Male", "Female", "Genderless" }, pk.Gender, 2, (p,v) => p.Gender = (byte)v); AddNatureDropdown(main, pk); AddChoice(main, "Ability", GameInfo.Strings.abilitylist, pk.Ability, pk.MaxAbilityID, (p,v) => p.SetAbility(v)); }
         Action<PKM>? shinyEdit = null;
         if (pk.Format >= 6) { var shiny = new CheckBox { Content = "Shiny ★", IsChecked = pk.IsShiny }; main.Children.Add(shiny); fieldChanges.Add(() => (shiny.IsChecked == true) != pk.IsShiny); shinyEdit = p => { if (p.IsShiny != (shiny.IsChecked == true)) p.SetIsShiny(shiny.IsChecked == true); }; }
         if (pk is PK3) main.Children.Add(new TextBlock { Text = $"Nature: {pk.Nature} • Ability: {EditorSession.NameAt(GameInfo.Strings.abilitylist, pk.Ability)}" });
@@ -402,5 +402,30 @@ public sealed partial class MainView : UserControl
     void AddText(StackPanel panel,string label,string value,int max,Action<PKM,string> setter) { Label(panel,label); var t=new TextBox {Text=value,MaxLength=max,MinHeight=42}; panel.Children.Add(t); fieldChanges.Add(() => (t.Text ?? "") != value); edits.Add(p=>{var v=t.Text??"";if(v!=value)setter(p,v);}); }
     NumericUpDown AddNumber(StackPanel panel,string label,int value,int min,int max,Action<PKM,int> setter) { Label(panel,label); var n=new NumericUpDown {Minimum=Math.Min(min,value),Maximum=Math.Max(max,value),Value=value,Increment=1,FormatString="0",MinHeight=42}; panel.Children.Add(n); fieldChanges.Add(() => n.Value != value); edits.Add(p=>{var v=(int)(n.Value??throw new InvalidDataException(label+" is required."));if(v!=value){if(v<min||v>max)throw new InvalidDataException(label+" is out of range.");setter(p,v);}}); return n; }
     void AddChoice(StackPanel panel,string label,IReadOnlyList<string> source,int value,int max,Action<PKM,int> setter) { Label(panel,label); var options=Enumerable.Range(0,Math.Min(source.Count,max+1)).Where(i=>i==value||!string.IsNullOrWhiteSpace(source[i])).Select(i=>new Choice(i,source[i])).ToArray(); var initial=options.FirstOrDefault(x=>x.Id==value)?.ToString()??""; var c=new AutoCompleteBox {ItemsSource=options,Text=initial,MinHeight=42,FilterMode=AutoCompleteFilterMode.Contains}; panel.Children.Add(c); fieldChanges.Add(() => (c.Text ?? "") != initial); edits.Add(p=>{var selected=options.FirstOrDefault(x=>x.ToString()==c.Text);if(selected==null)throw new InvalidDataException("Choose a valid "+label+" from the list.");if(selected.Id!=value)setter(p,selected.Id);}); }
+    void AddNatureDropdown(StackPanel panel, PKM pk)
+    {
+        Label(panel,"Nature");
+        int initial = (int)pk.Nature;
+        var names = GameInfo.Strings.natures.Take(25).ToArray();
+        var selector = new ComboBox { ItemsSource = names, SelectedIndex = initial >= 0 && initial < names.Length ? initial : -1,
+            HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 42, MaxDropDownHeight = 320 };
+        var effect = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        void RefreshNature()
+        {
+            int n = selector.SelectedIndex;
+            string[] stats = ["Attack","Defense","Speed","Sp. Atk","Sp. Def"];
+            effect.Text = n < 0 || n >= 25 ? "Choose a nature." : n/5 == n%5 ? "Neutral nature" : $"+10% {stats[n/5]} / −10% {stats[n%5]}";
+            if (pk.Format >= 8) effect.Text += " (nature effect; stat-nature mints are separate)";
+        }
+        selector.SelectionChanged += (_,_) => RefreshNature(); RefreshNature();
+        panel.Children.Add(selector); panel.Children.Add(effect);
+        fieldChanges.Add(() => selector.SelectedIndex != initial);
+        edits.Add(p => {
+            int n = selector.SelectedIndex;
+            if (n == initial) return;
+            if (n < 0 || n >= 25) throw new InvalidDataException("Choose a valid nature.");
+            p.Nature = (Nature)n;
+        });
+    }
     sealed record Choice(int Id,string Name) {public override string ToString()=>$"{Name} (#{Id})";}
 }
