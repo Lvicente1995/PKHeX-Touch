@@ -258,3 +258,23 @@ var holdPartyReturn = EditorSession.PrepareDrag(holdPartySwap,-1,1,0,0);
 if (holdPartyReturn.PartyCount != 2 || holdPartyReturn.GetPartySlotAtIndex(1).Species != boxB.Species || holdPartyReturn.GetBoxSlotAtIndex(0,0).Species != boxA.Species)
     throw new Exception("Party to occupied PC swap failed.");
 Console.WriteLine("Hold-to-drag cross-box and bidirectional party/PC engine checks passed.");
+
+// v0.3.9: native breeding previews, state and requested attributes.
+var egg39Sav = BlankSaveFile.Get(GameVersion.SW, "Test");
+var sobble39 = DatabaseService.FindEncounters(egg39Sav, GameVersion.SW, 816).FirstOrDefault(e => e is EncounterEgg8)
+    ?? throw new Exception("Sobble breeding encounter missing.");
+var hatch39 = DatabaseService.Generate(sobble39, egg39Sav, false, (int)Nature.Adamant);
+if (hatch39.IsEgg || hatch39.Species != 816 || hatch39.Nature != Nature.Adamant || !new LegalityAnalysis(hatch39, egg39Sav.Personal).Valid)
+    throw new Exception("Hatched Sobble preview failed.");
+var egg39 = DatabaseEggs.Generate(sobble39, egg39Sav, false, (int)Nature.Adamant, true);
+if (!egg39.IsEgg || egg39.Species != 816 || egg39.Nature != Nature.Adamant || !new LegalityAnalysis(egg39, egg39Sav.Personal).Valid)
+    throw new Exception("Unhatched Sobble preview failed.");
+var egg39Bytes = new byte[egg39.SIZE_STORED]; egg39.WriteDecryptedDataStored(egg39Bytes);
+var egg39Parsed = EntityFormat.GetFromBytes(egg39Bytes, EntityContext.Gen8);
+if (egg39Parsed is not PK8 { IsEgg: true, Species: 816 } || !egg39Parsed.Valid || egg39Parsed.PID != egg39.PID)
+    throw new Exception("Egg serialization failed.");
+var torch39Sav = BlankSaveFile.Get(GameVersion.E, "Test");
+var torch39 = ShowdownGenerator.Generate(torch39Sav, "Torchic (F)\nAbility: Blaze\nLevel: 5\nAdamant Nature\nShiny: Yes\nIVs: 31 HP / 31 Atk / 31 Def / 31 SpA / 31 SpD / 31 Spe\n- Scratch\n- Growl");
+if (torch39 is not PK3 || !torch39.IsShiny || torch39.Gender != 1 || torch39.Nature != Nature.Adamant || torch39.CurrentLevel != 5 || torch39.IV_HP != 31 || torch39.IV_ATK != 31 || torch39.IV_DEF != 31 || torch39.IV_SPA != 31 || torch39.IV_SPD != 31 || torch39.IV_SPE != 31 || !new LegalityAnalysis(torch39, torch39Sav.Personal).Valid)
+    throw new Exception("Shiny Gen III request was not preserved or failed legality.");
+Console.WriteLine("Native egg previews, egg serialization and exact shiny Torchic attributes passed.");

@@ -31,7 +31,7 @@ public sealed partial class MainView
             try {
                 var result = await Task.Run(() => ShowdownGenerator.Generate(sav, text));
                 if (!Current() || input.Text != text) throw new InvalidOperationException("Session changed. Generate again.");
-                candidate = result; report.Text = DatabaseService.Report(result, sav); use.IsEnabled = true;
+                candidate = result; report.Text = ShowdownText.Export(result) + "\n\n" + DatabaseService.Report(result, sav); use.IsEnabled = true;
             } catch (Exception ex) { report.Text = ex.Message; }
             finally { input.IsEnabled = true; }
         }), use, Button("Cancel", () => { editor.Children.Remove(panel); return Task.CompletedTask; })));
