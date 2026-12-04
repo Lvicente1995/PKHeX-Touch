@@ -337,10 +337,28 @@ if (!EggBytes40(swapped40.GetBoxSlotAtIndex(0,1)).SequenceEqual(bytes40) || swap
     throw new Exception("Egg/PC swap failed or mutated original.");
 
 // Egg withdrawal from PC to party.
+// Calculate the expected party initialization independently.
+var expectedPartyEgg40 = swapped40.GetBoxSlotAtIndex(0,1).Clone();
+
+if (!expectedPartyEgg40.PartyStatsPresent)
+    expectedPartyEgg40.ResetPartyStats();
+
+expectedPartyEgg40.RefreshChecksum();
+var expectedPartyBytes40 = EggBytes40(expectedPartyEgg40);
+
 var party40 = EditorSession.PrepareDrag(swapped40,0,1,-1,1);
 
-if (party40.PartyCount != 2 || !EggBytes40(party40.GetPartySlotAtIndex(1)).SequenceEqual(bytes40) || party40.GetBoxSlotAtIndex(0,1).Species != 0)
+if (party40.PartyCount != 2 ||
+    !EggBytes40(party40.GetPartySlotAtIndex(1)).SequenceEqual(expectedPartyBytes40) ||
+    !party40.GetPartySlotAtIndex(1).PartyStatsPresent ||
+    party40.GetBoxSlotAtIndex(0,1).Species != 0 ||
+    !EggBytes40(swapped40.GetBoxSlotAtIndex(0,1)).SequenceEqual(bytes40))
+{
     throw new Exception("Egg PC-to-party failed.");
+}
+
+// Subsequent moves must preserve the initialized egg data.
+bytes40 = expectedPartyBytes40;
 
 // Reorder egg and regular Pokémon in the party.
 var reorder40 = EditorSession.PrepareDrag(party40,-1,1,-1,0);
