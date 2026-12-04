@@ -55,11 +55,10 @@ public sealed partial class EditorSession
             work.SetBoxSlotAtIndex(b.Species == 0 ? work.BlankPKM : b.Clone(),fromBox,fromSlot,EntityImportSettings.None);
         }
         PKM At(int box,int slot) => box < 0 ? work.GetPartySlotAtIndex(slot) : work.GetBoxSlotAtIndex(box,slot);
-        VerifyMovedEgg(a, At(toBox,toSlot));
-        if (b.Species != 0) VerifyMovedEgg(b, At(fromBox,fromSlot));
+        VerifyMovedEgg(a, At(toBox,toSlot), enteringParty: fromBox >= 0 && toBox == -1);
+        if (b.Species != 0) VerifyMovedEgg(b, At(fromBox,fromSlot), enteringParty: toBox >= 0 && fromBox == -1);
         return work;
     }
-
     // Separate movement from the ordinary editable-draft party writer.
     static void WriteDragParty(SaveFile sav, PKM pk, int slot, bool replace)
     {
@@ -70,21 +69,28 @@ public sealed partial class EditorSession
         if (slot < 0 || slot >= 6 || (replace ? slot >= sav.PartyCount : slot != sav.PartyCount))
             throw new InvalidDataException("Choose an occupied or next empty party slot.");
         var copy = pk.Clone();
-        // Initialize missing party-only stats, without adapting the egg's trainer or hatch data.
+        // Initialize missing party stats, without adapting the egg's trainer or hatch data.
         if (!copy.PartyStatsPresent) copy.ResetPartyStats();
         copy.RefreshChecksum();
         sav.SetPartySlotAtIndex(copy,slot,EntityImportSettings.Verbatim);
-        VerifyMovedEgg(pk,sav.GetPartySlotAtIndex(slot));
+        VerifyMovedEgg(pk,sav.GetPartySlotAtIndex(slot), enteringParty: true);
     }
-
-    static void VerifyMovedEgg(PKM before, PKM after)
+    static void VerifyMovedEgg(PKM before, PKM after, bool enteringParty = false)
     {
         if (!before.IsEgg || before.Species == 0) return;
         if (!after.Valid || !after.IsEgg || before.GetType() != after.GetType())
             throw new InvalidDataException("Egg state changed; original save untouched.");
-        // Compare all stored bytes, not just the species or shiny flag.
-        var a = new byte[before.SIZE_STORED]; var b = new byte[after.SIZE_STORED];
-        before.Clone().WriteDecryptedDataStored(a); after.Clone().WriteDecryptedDataStored(b);
+        // Only allow the exact expected initialization when entering the party.
+        // PK8/PK9 store current HP and status within the stored data, not only the party tail.
+        var expected = before.Clone();
+        if (enteringParty && !before.PartyStatsPresent)
+        {
+            expected.ResetPartyStats();
+            if (!after.PartyStatsPresent || after.Stat_HPCurrent != expected.Stat_HPCurrent || after.Stat_HPMax != expected.Stat_HPMax || after.Status_Condition != expected.Status_Condition || after.Stat_Level != expected.Stat_Level || after.Stat_ATK != expected.Stat_ATK || after.Stat_DEF != expected.Stat_DEF || after.Stat_SPA != expected.Stat_SPA || after.Stat_SPD != expected.Stat_SPD || after.Stat_SPE != expected.Stat_SPE)
+                throw new InvalidDataException("Egg party stats were not initialized as expected; original save untouched.");
+        }
+        var a = new byte[expected.SIZE_STORED]; var b = new byte[after.SIZE_STORED];
+        expected.WriteDecryptedDataStored(a); after.Clone().WriteDecryptedDataStored(b);
         if (!a.AsSpan().SequenceEqual(b))
             throw new InvalidDataException("Egg data changed during movement; original save untouched.");
     }
