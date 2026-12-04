@@ -55,7 +55,7 @@ public static class DatabaseService
 
     public static PKM Generate(IEncounterInfo encounter, SaveFile trainer, bool shiny, int nature, bool allowForwardTransfer = false)
     {
-        if (encounter.IsEgg) throw new InvalidOperationException("Egg generation is not supported in this preview.");
+        if (encounter.IsEgg) return DatabaseEggs.Generate(encounter, trainer, shiny, nature, false);
         var criteria = EncounterCriteria.Unrestricted with
         {
             Shiny = shiny ? Shiny.Always : Shiny.Random,

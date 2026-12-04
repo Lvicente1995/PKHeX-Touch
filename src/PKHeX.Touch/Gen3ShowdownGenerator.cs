@@ -21,7 +21,10 @@ public static class Gen3ShowdownGenerator
                 if (enc is EncounterSlot3 && criteria.IsSpecifiedIVsAll()) { last = "Exact wild IV search is not implemented yet."; continue; }
                 if (enc is EncounterStatic3 { IsRoaming: true }) continue;
                 // Generate valid metadata without imposing difficult RNG restrictions on Core's internal loops.
-                var original = enc.ConvertToPKM(sav, EncounterCriteria.Unrestricted) as PK3;
+                var initialCriteria = enc is EncounterEgg3 && criteria.IsSpecifiedIVsAll()
+                    ? EncounterCriteria.Unrestricted with { IV_HP = criteria.IV_HP, IV_ATK = criteria.IV_ATK, IV_DEF = criteria.IV_DEF, IV_SPA = criteria.IV_SPA, IV_SPD = criteria.IV_SPD, IV_SPE = criteria.IV_SPE }
+                    : EncounterCriteria.Unrestricted;
+                var original = enc.ConvertToPKM(sav, initialCriteria) as PK3;
                 if (original == null || original.IsEgg || original.Species != probe.Species || original.Version != sav.Version || original.Form != 0) continue;
                 IEnumerable<PK3> candidates = enc switch
                 {
@@ -45,7 +48,7 @@ public static class Gen3ShowdownGenerator
             }
             catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or ArgumentException or NotSupportedException) { last = ex.Message; }
         }
-        throw new InvalidDataException("No passing Emerald encounter found in this limited search. No Pokémon created. Try omitting exact IVs or using a different set. This does not prove the set is impossible.\n\n" + last);
+        throw new InvalidDataException("No passing Emerald encounter found in this limited search. No Pokémon created. Try omitting exact IVs or using a different set. A failed search is not proof of impossibility; no requested attributes were relaxed.\n\n" + last);
     }
 
     static bool Matches(PK3 pk, EncounterCriteria c)
@@ -53,7 +56,7 @@ public static class Gen3ShowdownGenerator
         return (c.Gender == Gender.Random || (Gender)pk.Gender == c.Gender)
             && (c.Nature == Nature.Random || pk.Nature == c.Nature)
             && (c.Shiny == Shiny.Random || pk.IsShiny == (c.Shiny == Shiny.Always))
-            && (c.Ability == AbilityPermission.Any12H || (c.Ability == AbilityPermission.OnlyFirst ? pk.AbilityNumber == 1 : pk.AbilityNumber == 2))
+            && c.IsSatisfiedAbility((int)(pk.PID & 1))
             && (!c.IsSpecifiedIVsAll() || (pk.IV_HP == c.IV_HP && pk.IV_ATK == c.IV_ATK && pk.IV_DEF == c.IV_DEF && pk.IV_SPA == c.IV_SPA && pk.IV_SPD == c.IV_SPD && pk.IV_SPE == c.IV_SPE));
     }
 
@@ -68,19 +71,25 @@ public static class Gen3ShowdownGenerator
     static IEnumerable<PK3> EggCandidates(PK3 source, EncounterCriteria c)
     {
         var pk = source.Clone();
+        // Keep the official egg encounter's trainer and met data. The new Core
+        // checks the final trainer IDs and daycare PID constraints.
         if (c.IsSpecifiedIVsAll()) SetIVs(pk, c);
-        // Bounded trials, including shiny construction; reject all mismatches via Core.
         int found = 0;
-        for (int i = 0; i < 100000 && found < 12; i++)
+        int start = Random.Shared.Next(65536);
+        int trials = c.Shiny == Shiny.Always ? 65536 * 8 : 250000;
+        for (int i = 0; i < trials && found < 256; i++)
         {
-            uint pid = (uint)Random.Shared.NextInt64(0, 1L << 32);
+            uint pid;
             if (c.Shiny == Shiny.Always)
             {
-                uint low = pid & 0xFFFF;
-                uint high = low ^ pk.TID16 ^ pk.SID16 ^ (uint)Random.Shared.Next(8);
+                // Enumerate the finite shiny PID space for the actual trainer,
+                // rather than sampling the same candidates repeatedly.
+                uint low = (uint)((start + (i >> 3)) & 0xFFFF);
+                uint high = low ^ pk.TID16 ^ pk.SID16 ^ (uint)(i & 7);
                 pid = (high << 16) | low;
             }
-            if (pid == 0) continue; // Core legality analysis also checks the daycare PID rules.
+            else pid = (uint)Random.Shared.NextInt64(0, 1L << 32);
+            if (pid == 0) continue;
             SetPID(pk, pid);
             if (!Matches(pk, c)) continue;
             found++;

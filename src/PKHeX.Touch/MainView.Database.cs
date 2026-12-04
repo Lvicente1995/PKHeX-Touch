@@ -115,10 +115,10 @@ public sealed partial class MainView
             row.Children.Add(new TextBlock { Text = $"{title} • Lv. {enc.LevelMin}–{enc.LevelMax} • Form {enc.Form}", FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap });
             var detail = enc is MysteryGift gift ? $"Gen {gift.Generation} • {gift.CardHeader}" : $"{(dbSearchGift ? "Gen 3 event • " : "")}{GameName(enc.Version)} • {enc.GetType().Name}";
             row.Children.Add(new TextBlock { Text = detail + (enc.IsEgg ? " • Egg" : "") + (enc.IsShiny ? " • Shiny template" : ""), TextWrapping = TextWrapping.Wrap });
-            var make = Button("Generate preview", () => GeneratePreview(enc));
+            var make = Button(enc.IsEgg ? "Generate hatched preview" : "Generate preview", () => GeneratePreview(enc));
             // Incompatible rows remain browsable. The strict converter and legality
             // gate decide whether a preview can be adopted, never the row alone.
-            make.IsEnabled = dbTrainer != null && !enc.IsEgg && (!dbSearchGift || (enc is MysteryGift mg
+            make.IsEnabled = dbTrainer != null && (!enc.IsEgg || (!dbSearchGift && DatabaseEggs.Supported(enc, dbTrainer))) && (!dbSearchGift || (enc is MysteryGift mg
                 ? mg.Context == dbTrainer.Context || (dbForward.IsChecked == true && mg.Generation <= dbTrainer.BlankPKM.Format)
                 : dbTrainer.BlankPKM.Format == 3 || (dbForward.IsChecked == true && dbTrainer.BlankPKM.Format > 3)));
             if (dbSearchGift && dbTrainer != null)
@@ -127,11 +127,13 @@ public sealed partial class MainView
                 row.Children.Add(HomeNote(sameContext ? "Recipient context matches gift." : "Different origin context — transfer may be required. Check preview legality."));
             }
             row.Children.Add(make);
+            if (!dbSearchGift && DatabaseEggs.SupportsUnhatched(enc, dbTrainer))
+                row.Children.Add(Button("Generate as Egg", () => GeneratePreview(enc, true)));
             dbResults.Children.Add(new Border { Background = Green, CornerRadius = new CornerRadius(6), Padding = new Thickness(6), Child = row });
         }
     }
 
-    async Task GeneratePreview(IEncounterInfo enc)
+    async Task GeneratePreview(IEncounterInfo enc, bool unhatched = false)
     {
         dbPreview.Children.Clear();
         var trainer = dbTrainer ?? throw new InvalidOperationException("Choose a recipient game and search again.");
@@ -143,7 +145,7 @@ public sealed partial class MainView
         dbCount.Text = "Generating with official encounter criteria…";
         try
         {
-            var preview = await Task.Run(() => DatabaseService.Generate(enc, trainer, shiny, nature, forward));
+            var preview = await Task.Run(() => unhatched ? DatabaseEggs.Generate(enc, trainer, shiny, nature, true) : DatabaseService.Generate(enc, trainer, shiny, nature, forward));
             if (revision != dbFilterRevision || shiny != (dbShiny.IsChecked == true) || nature != dbNature.SelectedIndex - 1)
             { dbCount.Text = "Settings changed. Generate another preview."; return; }
             var analysis = new LegalityAnalysis(preview, trainer.Personal);
@@ -154,6 +156,22 @@ public sealed partial class MainView
             var report = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
             dbPreview.Children.Add(Button("Show / hide report", () => { report.IsVisible = !report.IsVisible; if (report.IsVisible) report.Text = DatabaseService.Report(preview, trainer); return Task.CompletedTask; }));
             dbPreview.Children.Add(report);
+            if (preview.IsEgg)
+            {
+                dbPreview.Children.Add(new TextBlock { Text = "Unhatched egg — read-only. Insert into the first empty unlocked PC slot of the loaded matching save, then export the save. Move to party in-game to hatch.", TextWrapping = TextWrapping.Wrap });
+                var insertEgg = Button("Insert egg into first empty PC slot", () => {
+                    if (!ReferenceEquals(trainer, session.Save) || !ReferenceEquals(dbSessionSave, session.Save) || revision != dbFilterRevision || pending || session.IsDraft || shiny != (dbShiny.IsChecked == true) || nature != dbNature.SelectedIndex - 1)
+                        throw new InvalidOperationException("Session or settings changed. Finish drafts and generate a new preview.");
+                    var dest = session.InsertGeneratedEgg(preview);
+                    RenderEditor(); RenderBoxes(); dbPreview.Children.Clear(); pages.SelectedIndex = 1;
+                    status.Text = $"Egg inserted into Box {dest.Box+1}, slot {dest.Slot+1}. Export save to keep it.";
+                    return Task.CompletedTask;
+                });
+                insertEgg.IsEnabled = analysis.Parsed && analysis.Valid && ReferenceEquals(trainer, session.Save) && !session.IsDraft && !pending;
+                dbPreview.Children.Add(Button("Copy legality report", () => CopyText(DatabaseService.Report(preview, trainer))));
+                dbPreview.Children.Add(insertEgg);
+                return;
+            }
             var use = Button("Use as editable draft", () => {
                 if (!ReferenceEquals(dbSessionSave, session.Save)) throw new InvalidOperationException("The save session changed. Search again.");
                 if (pending) throw new InvalidOperationException("Apply or revert editor fields before loading a draft.");
