@@ -7,7 +7,13 @@ public sealed partial class EditorSession
     {
         if (!SupportsBoxMove(sav)) throw new InvalidOperationException("Unsupported save format.");
         if (fromBox == toBox && fromSlot == toSlot) throw new InvalidDataException("Choose a different slot.");
-        if (fromBox >= 0 && toBox >= 0) return PrepareBoxMove(sav, fromBox, fromSlot, toBox, toSlot);
+        if (fromBox >= 0 && toBox >= 0)
+        {
+            var moved = PrepareBoxMove(sav, fromBox, fromSlot, toBox, toSlot);
+            VerifyMovedEgg(sav.GetBoxSlotAtIndex(fromBox,fromSlot), moved.GetBoxSlotAtIndex(toBox,toSlot));
+            VerifyMovedEgg(sav.GetBoxSlotAtIndex(toBox,toSlot), moved.GetBoxSlotAtIndex(fromBox,fromSlot));
+            return moved;
+        }
         CheckParty(sav);
         void BoxCheck(int box, int slot)
         {
@@ -21,28 +27,66 @@ public sealed partial class EditorSession
         if (toBox >= 0) BoxCheck(toBox,toSlot);
         PKM a = fromBox == -1 ? sav.GetPartySlotAtIndex(fromSlot) : sav.GetBoxSlotAtIndex(fromBox,fromSlot);
         PKM b = toBox == -1 ? (toSlot == sav.PartyCount ? sav.BlankPKM : sav.GetPartySlotAtIndex(toSlot)) : sav.GetBoxSlotAtIndex(toBox,toSlot);
-        if (a.Species == 0 || !a.Valid || a.IsEgg || (b.Species != 0 && (!b.Valid || b.IsEgg))) throw new InvalidDataException("Invalid or egg Pokémon; use supported non-egg slots.");
+        if (a.Species == 0 || !a.Valid || (b.Species != 0 && !b.Valid)) throw new InvalidDataException("Invalid or empty Pokémon slot.");
         if (fromBox == -1 && toBox == -1 && b.Species == 0) throw new InvalidDataException("Reorder party by dropping on an occupied slot.");
-        if (fromBox == -1 && toBox >= 0 && b.Species == 0 && !Enumerable.Range(0,sav.PartyCount).Any(i=>i!=fromSlot && sav.GetPartySlotAtIndex(i) is { Species: > 0, IsEgg: false }))
-            throw new InvalidDataException("Keep at least one non-egg party Pokémon.");
+        // For cross-storage operations, calculate the final non-egg count before writing.
+        if (fromBox != toBox && (fromBox == -1 || toBox == -1))
+        {
+            static int Usable(PKM pk) => pk.Species != 0 && !pk.IsEgg ? 1 : 0;
+            int count = Enumerable.Range(0,sav.PartyCount).Sum(i => Usable(sav.GetPartySlotAtIndex(i)));
+            count += fromBox == -1 ? Usable(b)-Usable(a) : Usable(a)-Usable(b);
+            if (count < 1) throw new InvalidDataException("Keep at least one non-egg party Pokémon.");
+        }
         var work = sav.Clone();
         if (fromBox == -1 && toBox == -1)
         {
-            work.SetPartySlotAtIndex(b.Clone(),fromSlot,EntityImportSettings.None);
-            work.SetPartySlotAtIndex(a.Clone(),toSlot,EntityImportSettings.None);
+            if (!work.SwapPartySlots(fromSlot,toSlot))
+                throw new InvalidDataException("Party swap failed; original save untouched.");
         }
         else if (fromBox == -1)
         {
             work.SetBoxSlotAtIndex(a.Clone(),toBox,toSlot,EntityImportSettings.None);
             if (b.Species == 0) work.DeletePartySlot(fromSlot);
-            else WritePartyPokemon(work,b,fromSlot,true);
+            else WriteDragParty(work,b,fromSlot,true);
         }
         else
         {
-            WritePartyPokemon(work,a,toSlot,b.Species != 0);
+            WriteDragParty(work,a,toSlot,b.Species != 0);
             work.SetBoxSlotAtIndex(b.Species == 0 ? work.BlankPKM : b.Clone(),fromBox,fromSlot,EntityImportSettings.None);
         }
+        PKM At(int box,int slot) => box < 0 ? work.GetPartySlotAtIndex(slot) : work.GetBoxSlotAtIndex(box,slot);
+        VerifyMovedEgg(a, At(toBox,toSlot));
+        if (b.Species != 0) VerifyMovedEgg(b, At(fromBox,fromSlot));
         return work;
+    }
+
+    // Separate movement from the ordinary editable-draft party writer.
+    static void WriteDragParty(SaveFile sav, PKM pk, int slot, bool replace)
+    {
+        if (!pk.IsEgg) { WritePartyPokemon(sav,pk,slot,replace); return; }
+        CheckParty(sav);
+        if (pk.GetType() != sav.BlankPKM.GetType() || pk.Species == 0 || !pk.Valid)
+            throw new InvalidDataException("Invalid egg or mismatched save format.");
+        if (slot < 0 || slot >= 6 || (replace ? slot >= sav.PartyCount : slot != sav.PartyCount))
+            throw new InvalidDataException("Choose an occupied or next empty party slot.");
+        var copy = pk.Clone();
+        // Initialize missing party-only stats, without adapting the egg's trainer or hatch data.
+        if (!copy.PartyStatsPresent) copy.ResetPartyStats();
+        copy.RefreshChecksum();
+        sav.SetPartySlotAtIndex(copy,slot,EntityImportSettings.Verbatim);
+        VerifyMovedEgg(pk,sav.GetPartySlotAtIndex(slot));
+    }
+
+    static void VerifyMovedEgg(PKM before, PKM after)
+    {
+        if (!before.IsEgg || before.Species == 0) return;
+        if (!after.Valid || !after.IsEgg || before.GetType() != after.GetType())
+            throw new InvalidDataException("Egg state changed; original save untouched.");
+        // Compare all stored bytes, not just the species or shiny flag.
+        var a = new byte[before.SIZE_STORED]; var b = new byte[after.SIZE_STORED];
+        before.Clone().WriteDecryptedDataStored(a); after.Clone().WriteDecryptedDataStored(b);
+        if (!a.AsSpan().SequenceEqual(b))
+            throw new InvalidDataException("Egg data changed during movement; original save untouched.");
     }
     public void DragMove(int fromBox,int fromSlot,int toBox,int toSlot)
     {

@@ -278,3 +278,34 @@ var torch39 = ShowdownGenerator.Generate(torch39Sav, "Torchic (F)\nAbility: Blaz
 if (torch39 is not PK3 || !torch39.IsShiny || torch39.Gender != 1 || torch39.Nature != Nature.Adamant || torch39.CurrentLevel != 5 || torch39.IV_HP != 31 || torch39.IV_ATK != 31 || torch39.IV_DEF != 31 || torch39.IV_SPA != 31 || torch39.IV_SPD != 31 || torch39.IV_SPE != 31 || !new LegalityAnalysis(torch39, torch39Sav.Personal).Valid)
     throw new Exception("Shiny Gen III request was not preserved or failed legality.");
 Console.WriteLine("Native egg previews, egg serialization and exact shiny Torchic attributes passed.");
+
+// v0.4.0: moving eggs is distinct from editing them. Reuse the native Sword fixtures above.
+static byte[] EggBytes40(PKM pk)
+{
+    var data = new byte[pk.SIZE_STORED]; pk.Clone().WriteDecryptedDataStored(data); return data;
+}
+var move40 = egg39Sav.Clone();
+move40.SetBoxSlotAtIndex(egg39.Clone(),0,0,EntityImportSettings.None);
+move40.SetBoxSlotAtIndex(hatch39.Clone(),0,1,EntityImportSettings.None);
+EditorSession.WritePartyPokemon(move40,hatch39,0);
+var bytes40 = EggBytes40(move40.GetBoxSlotAtIndex(0,0));
+var swapped40 = EditorSession.PrepareDrag(move40,0,0,0,1);
+if (!EggBytes40(swapped40.GetBoxSlotAtIndex(0,1)).SequenceEqual(bytes40) || swapped40.GetBoxSlotAtIndex(0,0).IsEgg || !move40.GetBoxSlotAtIndex(0,0).IsEgg)
+    throw new Exception("Egg/PC swap failed or mutated original.");
+var party40 = EditorSession.PrepareDrag(swapped40,0,1,-1,1);
+if (party40.PartyCount != 2 || !EggBytes40(party40.GetPartySlotAtIndex(1)).SequenceEqual(bytes40) || party40.GetBoxSlotAtIndex(0,1).Species != 0)
+    throw new Exception("Egg PC-to-party failed.");
+var reorder40 = EditorSession.PrepareDrag(party40,-1,1,-1,0);
+if (!EggBytes40(reorder40.GetPartySlotAtIndex(0)).SequenceEqual(bytes40) || reorder40.GetPartySlotAtIndex(1).IsEgg)
+    throw new Exception("Egg party swap failed.");
+var deposit40 = EditorSession.PrepareDrag(reorder40,-1,0,0,2);
+if (deposit40.PartyCount != 1 || !EggBytes40(deposit40.GetBoxSlotAtIndex(0,2)).SequenceEqual(bytes40) || deposit40.GetPartySlotAtIndex(0).IsEgg)
+    throw new Exception("Egg party-to-PC failed.");
+Reject(()=>EditorSession.PrepareDrag(deposit40,0,2,-1,0));
+Reject(()=>EditorSession.PrepareDrag(deposit40,-1,0,0,2));
+if (!EggBytes40(deposit40.GetBoxSlotAtIndex(0,2)).SequenceEqual(bytes40) || deposit40.GetPartySlotAtIndex(0).IsEgg)
+    throw new Exception("Rejected last-member swap mutated save.");
+var nextBox40 = EditorSession.PrepareDrag(deposit40,0,2,1,0);
+if (!EggBytes40(nextBox40.GetBoxSlotAtIndex(1,0)).SequenceEqual(bytes40) || nextBox40.GetBoxSlotAtIndex(0,2).Species != 0)
+    throw new Exception("Egg cross-box move failed.");
+Console.WriteLine("Egg PC swaps, cross-box moves, party transfers, stored bytes and last-member guard passed.");

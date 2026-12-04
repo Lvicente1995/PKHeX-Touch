@@ -93,9 +93,9 @@ public sealed partial class MainView
         var b = v.GetSelfAndVisualAncestors().OfType<Button>().FirstOrDefault();
         if (b == null || !dragSlots.TryGetValue(b,out var location) || !location.Occupied) return;
         var pk = location.Box < 0 ? sav.GetPartySlotAtIndex(location.Slot) : sav.GetBoxSlotAtIndex(location.Box,location.Slot);
-        if (!pk.Valid || pk.IsEgg) return;
+        if (!pk.Valid) return;
         dragPointer = e.Pointer; dragSave = sav; dragSource = location;
-        heldButton = b; heldPokemon = pk; dragName = EditorSession.SpeciesName(pk);
+        heldButton = b; heldPokemon = pk; dragName = pk.IsEgg ? "Egg" : EditorSession.SpeciesName(pk);
         dragStart = dragPosition = e.GetPosition(this);
         holdTimer.Stop(); holdTimer.Start();
         // Do not handle/capture the initial press: taps and ordinary scrolling stay native.
