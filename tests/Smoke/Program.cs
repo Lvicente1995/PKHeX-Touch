@@ -284,7 +284,18 @@ static byte[] EggBytes40(PKM pk)
 {
     var data = new byte[pk.SIZE_STORED]; pk.Clone().WriteDecryptedDataStored(data); return data;
 }
-var move40 = egg39Sav.Clone();
+var move40 = (SAV8SWSH)egg39Sav.Clone();
+
+// Initialize unlocked-box metadata in the synthetic test save.
+var unlocked40 = move40.Blocks.GetBlock(
+    SaveBlockAccessor8SWSH.KBoxesUnlocked);
+
+unlocked40.ChangeStoredType(SCTypeCode.Byte);
+move40.BoxesUnlocked = move40.BoxCount;
+
+// Initialize empty battle-team references.
+move40.TeamIndexes.ClearBattleTeams();
+move40.TeamIndexes.SaveBattleTeams();
 move40.SetBoxSlotAtIndex(egg39.Clone(),0,0,EntityImportSettings.None);
 move40.SetBoxSlotAtIndex(hatch39.Clone(),0,1,EntityImportSettings.None);
 EditorSession.WritePartyPokemon(move40,hatch39,0);
